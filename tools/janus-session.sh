@@ -19,10 +19,9 @@ G=$H/.config/janus/games/hk-silksong-split-screen; rm -rf -- "$G"; cp -r "$HERE/
 # No network in here: the handler falls back to what it has downloaded before, which is the build in the dev copy.
 M=$H/.local/share/janus/mods/1030300/split-screen; rm -rf -- "$M"; mkdir -p "$M"
 cp "$DEV/game/BepInEx/plugins/SplitScreen.dll" "$M/"; echo dev > "$M/current.txt"
-cp "$DEV/BepInEx_linux_x64_5.4.23.6.zip" "$M/BepInEx-5.4.23.6.zip"
-if [ -z "${PLAIN:-}" ]; then # the harness goes into the copy of the loader's archive
-  T=$(mktemp -d "$DEV/pack.XXXXXX"); mkdir -p "$T/BepInEx/plugins"; cp "$DEV/game/BepInEx/plugins/SplitScreenHarness.dll" "$T/BepInEx/plugins/"
-  (cd "$T" && zip -qr "$M/BepInEx-5.4.23.6.zip" BepInEx); rm -rf -- "$T"
+if [ -z "${PLAIN:-}" ]; then
+  cp "$DEV/game/BepInEx/plugins/SplitScreenHarness.dll" "$M/"
+  sed -i 's|^\(Game.bepinexPlugins = \[.*\)\];|\1, "~/.local/share/janus/mods/1030300/split-screen/SplitScreenHarness.dll"];|' "$G/handler.js"
   export SSSS_REAL=1 SSSS_BOX=$DEV/janus-box; rm -rf -- "$SSSS_BOX"; mkdir -p "$SSSS_BOX"
 else unset SSSS_BOX; fi
 python3 "$HERE/janus_pads.py" "$RUN/pads" "$(($(tr -dc , <<< "$PLAYERS" | wc -c) + 1 + ${SPARES:-0}))" & PADS=$!

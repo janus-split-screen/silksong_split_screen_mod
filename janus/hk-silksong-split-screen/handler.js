@@ -1,22 +1,21 @@
-// Hollow Knight: Silksong, all in one game - Unity 6 (Mono), native Linux build. The game has no multiplayer;
-// co-op comes from the Split Screen mod, which is downloaded from its repository (newest release), with BepInEx
-// 5.4.23.6 and Doorstop from BepInEx's: up to 4 players in ONE game (Game.localMultiplayer), which gets every player's controller. One shared
-// view that splits when the players are far apart.
+// Hollow Knight: Silksong, all in one game - Unity 6 (Mono). The game has no multiplayer; co-op comes from the Split
+// Screen mod, which is downloaded from its repository (newest release): up to 4 players in ONE game
+// (Game.localMultiplayer), which gets every player's controller. One shared view that splits when the players are far
+// apart.
 //
-// - Mod and loader are put into the per-session mirror: the Steam install is never written. A BepInEx in the install,
-//   and its mods, stay out of these sessions (mirrorExclude).
-// - Unity finds its data folder beside the real path of the executable, and keeps its "already running" lock
-//   there: the mirror has a real copy of that one file, not a link.
-// - Doorstop (LD_PRELOAD) is only put in front of the game's own process, so gamescope and the container tools
-//   never load it.
+// - Works with the build Steam installed: the native Linux one, or the Windows one under Proton (onGameResolved).
+// - Janus's own BepInEx loads the mod, in the per-session mirror: the Steam install is never written. A BepInEx
+//   in the install, and its mods, stay out of these sessions (mirrorExclude).
 // - Every profile has its own home and so its own saves (isolation "full").
 // - Goldberg: the game starts without Steam, so nothing here can reach the real achievements or the Steam Cloud.
 // - The mod's options changed in the game are kept per profile (keepOptions): the mirror is rebuilt at every launch.
 // - The mod skips the questions of the very first start (language, picture size, brightness).
 // - Steam Input mode has no reliable order of the controllers, so it is off.
 Game.appid = 1030300;
-Game.minimumJanusVersion = "1.0.4";
+Game.minimumJanusVersion = "1.0.5";
 Game.name = "Hollow Knight: Silksong";
+// The Windows build's file, so that Janus gives a never-started one its first run; onGameResolved has the last word.
+Game.exeName = "Hollow Knight Silksong.exe";
 Game.maxPlayers = 4;
 Game.localMultiplayer = true;
 Game.localJoin = true;             // Start on another controller joins the running game
@@ -25,8 +24,10 @@ Game.isolation = "full";
 Game.borderless = false;
 Game.steamInput = false;
 Game.goldberg = true;
-Game.mirrorCopyInstead = ["Hollow Knight Silksong"];
-Game.mirrorExclude = ["unity.lock", "BepInEx", "libdoorstop.so", "run_bepinex.sh", ".doorstop_version", "changelog.txt"];
+// Put there by onMirrorReady, before Janus installs BepInEx and the plugin.
+Game.bepinexPlugins = ["~/.local/share/janus/mods/1030300/split-screen/SplitScreen.dll"];
+Game.mirrorExclude = ["BepInEx", "winhttp.dll", "libdoorstop.so", "run_bepinex.sh", "doorstop_config.ini",
+                      ".doorstop_version", "changelog.txt", "unity.lock"];
 Game.hostPlayer = 1;
 Game.hostNote = "The game is saved in this profile";
 
@@ -68,17 +69,6 @@ function fetchMod(ctx) {
   return dll;
 }
 
-const BEPINEX = {
-  url: "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.6/BepInEx_linux_x64_5.4.23.6.zip",
-  sha256: "f8ac87a97fb1ef85451c04ace1fddb7dd7eb0b079c179b989d6bc462c98bd365",
-};
-
-function fetchBepInEx(ctx) {
-  const zip = `${modDir(ctx)}/BepInEx-5.4.23.6.zip`;
-  if (!Janus.exists(zip)) Janus.download(BEPINEX.url, zip, {sha256: BEPINEX.sha256, label: "BepInEx 5.4.23.6"});
-  return zip;
-}
-
 Janus.addOption("start", {
   label: "Start with",
   description: "Last save: straight into player 1's last game, or a new one if there is none. " +
@@ -96,17 +86,22 @@ Game.launchMessage =
   "To leave a room, everybody goes to the same exit. " +
   "Options and leaving: in the pause menu.";
 
-const DATA = ".config/unity3d/Team Cherry/Hollow Knight Silksong";
-// One folder per Steam account, with the save slots in it.
+// Where a build keeps its saves, in one folder per Steam account.
+const LINUX_DATA = ".config/unity3d/Team Cherry/Hollow Knight Silksong";
+const WINDOWS_DATA = "drive_c/users/steamuser/AppData/LocalLow/Team Cherry/Hollow Knight Silksong";
+const dataDir = ctx => ctx.isProton ? `${ctx.winePrefix}/${WINDOWS_DATA}` : `${ctx.home}/${LINUX_DATA}`;
 const slots = dir => Janus.glob(`${dir}/*/user[1-4].dat`);
 
 function importSave(ctx) {
   const who = ctx.options.importSave;
   if (who === "Nobody" || (who !== "Every player 1" && !ctx.profile.owner)) return;
-  const dst = `${ctx.home}/${DATA}`;
+  const dst = dataDir(ctx);
   if (slots(dst).length) return;
-  const found = slots(`~/${DATA}`);
-  if (!found.length) { Janus.warn("No save of Silksong found to copy. A new game starts."); return; }
+  // The saves of the installed build, else those of the other one: the files are the same.
+  const real = [`~/${LINUX_DATA}`, `${ctx.installDir}/../../compatdata/${ctx.appid}/pfx/${WINDOWS_DATA}`];
+  if (ctx.isProton) real.reverse();
+  const found = real.map(slots).find(f => f.length);
+  if (!found) { Janus.warn("No save of Silksong found to copy. A new game starts."); return; }
   // The account whose folder has the most saves; its files go into this player's folder.
   const by = {};
   for (const f of found) { const d = f.slice(0, f.lastIndexOf("/")); (by[d] = by[d] || []).push(f); }
@@ -117,45 +112,41 @@ function importSave(ctx) {
   Janus.log("saves copied");
 }
 
-// The mod's options file lives in the profile's home; the mirror gets a link to it.
+// The mod's options file lives in the profile's home or Wine prefix; the mirror gets a link to it.
 function keepOptions(ctx) {
-  const name = "splitscreen.coop.cfg", dir = `${ctx.home}/.config/splitscreen-silksong`;
+  const name = "splitscreen.coop.cfg";
+  const dir = ctx.isProton ? `${ctx.winePrefix}/drive_c/splitscreen` : `${ctx.home}/.config/splitscreen-silksong`;
   Janus.mkdir(dir);
   if (!Janus.exists(`${dir}/${name}`)) Janus.writeFile(`${dir}/${name}`, "");
   Janus.mkdir(`${ctx.gameDir}/BepInEx/config`);
   Janus.symlink(`${dir}/${name}`, `${ctx.gameDir}/BepInEx/config/${name}`);
 }
 
+// Which build is installed. Janus takes the Proton version from the Wine prefix that Steam makes at the first start.
 Game.onGameResolved = function (info) {
-  if (info.isProton)
-    Janus.error("This needs the Linux version of Silksong. In Steam: Properties, Compatibility, don't force a Proton version.");
+  if (info.isNative) return {exeName: "Hollow Knight Silksong"};
+  if (!info.isProton)
+    Janus.error("Start Silksong once from Steam, up to the title screen, quit it again, then start it here.");
+  return {exeName: "Hollow Knight Silksong.exe"};
 };
 
 Game.onMirrorReady = function (ctx) {
-  const mod = fetchMod(ctx);
-  Janus.extract(fetchBepInEx(ctx), ctx.gameDir);
-  Janus.mkdir(`${ctx.gameDir}/BepInEx/plugins`);
-  Janus.copy(mod, `${ctx.gameDir}/BepInEx/plugins/SplitScreen.dll`);
+  fetchMod(ctx);
   // Unity 6 removes the loader's object when the first scene comes, unless it is hidden.
+  Janus.mkdir(`${ctx.gameDir}/BepInEx/config`);
   Janus.writeFile(`${ctx.gameDir}/BepInEx/config/BepInEx.cfg`, "[Chainloader]\n\nHideManagerGameObject = true\n");
   keepOptions(ctx);
 };
 
-Game.buildCommand = function (ctx) {
-  return ["/bin/sh", "-c",
-          'LD_PRELOAD="$SS_DOORSTOP_LIB${LD_PRELOAD:+:$LD_PRELOAD}" exec "$@"',
-          "silksong", `${ctx.gameDir}/Hollow Knight Silksong`];
-};
-
 Game.play = function (ctx) {
   importSave(ctx);
-  ctx.env.DOORSTOP_ENABLED = "1";
-  ctx.env.DOORSTOP_TARGET_ASSEMBLY = `${ctx.gameDir}/BepInEx/core/BepInEx.Preloader.dll`;
-  ctx.env.SS_DOORSTOP_LIB = `${ctx.gameDir}/libdoorstop.so`;
   // Steam's "don't look at this controller" lists (Janus started from Steam) name the same Xbox pad
-  // that Janus's virtual ones pretend to be.
-  ctx.env.SDL_GAMECONTROLLER_IGNORE_DEVICES = "";
-  ctx.env.SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT = "";
+  // that Janus's virtual ones pretend to be. Proton: null removes them, as an empty list of exceptions
+  // means "no controllers at all" there.
+  ctx.env.SDL_GAMECONTROLLER_IGNORE_DEVICES = ctx.isProton ? null : "";
+  ctx.env.SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT = ctx.isProton ? null : "";
+  // Unity 6 under Proton can freeze with gamescope's WSI layer.
+  if (ctx.isProton) ctx.env.ENABLE_GAMESCOPE_WSI = "0";
 
   if (ctx.width && ctx.height)
     // Unity's own arguments are only good for the start; the mod keeps the size.
