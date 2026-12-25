@@ -1,0 +1,25 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GamePath Condition="'$(GamePath)' == ''">$(HOME)/.local/share/ss_dev/game</GamePath>
+    <Managed>$(GamePath)/Hollow Knight Silksong_Data/Managed</Managed>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <NoWarn>$(NoWarn);CS0436;MSB3277;CS0649</NoWarn>
+    <DebugType>embedded</DebugType>
+    <PathMap>$(MSBuildThisFileDirectory)=/src/</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Krafs.Publicizer" Version="2.2.1" PrivateAssets="all" />
+    <Publicize Include="Assembly-CSharp" IncludeCompilerGeneratedMembers="false" IncludeVirtualMembers="false" />
+    <Publicize Include="PlayMaker" IncludeCompilerGeneratedMembers="false" IncludeVirtualMembers="false" />
+    <Reference Include="Assembly-CSharp;Assembly-CSharp-firstpass;PlayMaker;TeamCherry.TK2D;TeamCherry.SharedUtils;TeamCherry.Localization;TeamCherry.NestedFadeGroup;netstandard;Unity.TextMeshPro;Unity.Addressables;Unity.ResourceManager" HintPath="$(Managed)/%(Identity).dll" Private="false" />
+    <Reference Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.Physics2DModule;UnityEngine.AudioModule;UnityEngine.AnimationModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.ParticleSystemModule;UnityEngine.ScreenCaptureModule;UnityEngine.ImageConversionModule;UnityEngine.UI;UnityEngine.UIModule;UnityEngine.TextRenderingModule;UnityEngine.VideoModule" HintPath="$(Managed)/%(Identity).dll" Private="false" />
+    <Reference Include="BepInEx;0Harmony" HintPath="$(GamePath)/BepInEx/core/%(Identity).dll" Private="false" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,263 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using InControl;
+using UnityEngine;
+
+namespace SplitScreen;
+
+/// The game's own scripts, apart from state machines. Which ones are about "the" Hornet was looked up in the game's code.
+public static class Scripts {
+    private static readonly string[] names = (
+        "AbyssWaterTendrils ActivateAllChildren ActivateColliderDelay ActivateOnDoubleJump ActivateRandomChildrenTimer AlertRange AntRegion " +
+        "ApplyForceToCurrency AreaTitleController AudioEventAnimationEvents AudioSourcePitchRandomizer BattleScene BellBench BetaEndPrompt " +
+        "BindOrbHudFrame BindThreadling BlackThreadState BlackThreadStrand BlueHealth BossDoorCage BossDoorChallengeCompleteUI BossDoorTargetLock " +
+        "BossSceneController BossSequenceBindingsDoor BossSequenceController BossSequenceDoor BounceBalloon BouncePod BounceShared BounceShroom " +
+        "Breakable BreakableBreaker BreakableHolder BreakableInfectedVine BridgeLever CameraLockArea CameraShakeAnimator CaptureAnimationEvent " +
+        "CaravanMusicControl ChainInteraction CharacterBumpCheck CharacterLightDust ClockworkHatchling CollectableItem CollectableItemHeroReaction " +
+        "CollectableItemPickup CollectionGramaphone CollectionViewerDesk ColourDistanceSilhouette ControlReminder ConveyorMovementHero ConveyorZone " +
+        "CorpseSpineBurst CrankPlat CurrencyCounter CurrencyCounterIcon CurrencyCounterStack CurrencyObjectBase CurveRotationAnimation DamageEnemies " +
+        "DamageHero DarknessRegion DashStabNailAttack DeactivateOnParentScaleFlip DeactivateOnTK2DTargetAnimComplete DeepMemoryApproachEffect " +
+        "DeliveryHudIcon DeliveryQuestItem DialogueBox DialogueYesNoBox Downspike Dragonfly EnemyDamagerGroup EnemyHitEffectsProfile " +
+        "EnviroRegionListener EventResponder FadeAudioOnAwake FadeAudioOnPause FadeUpWhileIntersecting FlashAnimator FlintUseEffects FlockFlyer " +
+        "FollowCamera FollowTransform ForceRamp2D FreezeMomentOnEnable FrostEffectFader FrostRegion GenericMessageCanvas GenericPickup GetHero " +
+        "GradeMarker GradeOverride GrassCut HarpoonRingChain HarpoonRingSlideLock HarpoonRingSlider HealthFlyer HealthManager " +
+        "HealthSpecialHealIndicator HeartPieceOrb HeroAnimationController HeroAnimationControllerProxy HeroAudioController HeroBouncer HeroBox " +
+        "HeroChargeEffects HeroControllerConfigWarrior HeroDamageSpawn HeroDownAttack HeroEnterSceneXResponder HeroExtraNailSlash HeroFallParticle " +
+        "HeroInPositionDelayedEvent HeroLight HeroNailImbuement HeroNailImbuementEffect HeroPerformanceRegion HeroPlatformCollisionSplit " +
+        "HeroPlatformStick HeroShamanRuneEffect HeroSilkAcid HeroSlabCapture HeroTalkAnimation HeroTouchForce HeroTriggerFader HeroVibrationController " +
+        "HeroVibrationRegion HeroWaterController HeroWispLantern HitFlinger HitResponse HitResponseAnimator HitRigidbody2D HunterBarTester IconCounter " +
+        "IconCounterItem IgnoreHeroCollision InfectedBurstLarge InfectedBurstSmall InstantiateAsChild InstantiateOnAwake InteractableBase " +
+        "InventoryCursor InventoryItemCollectable InventoryItemQuestManager InventoryItemToolManager InventoryMapManager InventoryPaneInput " +
+        "InventoryPaneList InventoryPaneStandalone InventoryToolCrestList InvulnerablePulse ItemCurrencyCounter ItemReceptacle JitterEnemyInside " +
+        "JumpSpatterAtHero JumpSplashControl KnightHatchling Lever LifebloodPustule LiftControl LineOfSightDetector LiquidReserveCounter LookAnimNPC " +
+        "LowPassDistance MaggotRegion ManualLift MapMarkerMenu MatchHeroFacing MatchXScaleSignOnEnable MazeCorpseSpawner MemoryMsgBox NPCControlBase " +
+        "NailAttackBase NailSlash NailSlashRecoil NailSlashTerrainThunk NailSlashTravel NeedolinMsgBox NestedFadeGroupTextMeshPro NoiseMaker " +
+        "ObjectRocker OffscreenCleanup ParticleCollisionDamageHero ParticleDamageHero ParticleSystemCollisionLagFix PersistentFolderReset " +
+        "PlayAudioAndRecycle PlayMakerUnity2DProxy PlayRandomAnimatorStateOnEnable PlayRandomAudioClip PlayRandomAudioEvent " +
+        "PlayerCollisionEntryVelocity2D PoisonTintSpriteRenderer PoisonTintTk2dSprite PositionRelativeTo PositionToHeroClamped PowerUpGetMsg " +
+        "PressurePlateBase QuestItemBoard QuestYesNoBox RadialHudSwitchModeSettings RadialLayoutUI RandomAudioClipTable RandomAudioStart RangeAttacker " +
+        "RecoilEnemiesToRadius RegionSetAudio Remasker ResetDynamicHierarchy RestBench RestBenchHelper RestoreSavePointDisplay RunEffects SavedItem " +
+        "SceneAppearanceRegion ScreenFlashAnimator ScuttlerControl SendEnemyMessageTrigger SetNailDamage SetZPerHeroSide ShardRegion " +
+        "ShopSubItemSelection SilkAcidRegion SilkChunk SilkGrubCocoon SilkRationObject SilkSnare SilkSpool SilkcatcherPlant SimpleShopMenu " +
+        "SimpleSpriteFade SkillGetMsg SoftLandEffect SpatterHealth SpawnStagMenu SpellGetOrb SpikeSlashReaction SplineRunner SpriteFadePulse " +
+        "SpriteFlashDistanceSilhouette StartAudioPlayerAfterHeroInPosition StatusVignette StopAudioDuringTransition SwimBumpResponse SwimSpeedDamper " +
+        "SyncNeedolinLoop TagDamageTaker TalkAnimNPC TempGate ThiefSnatchEffect ThreadSpinner TimeScaledAudio TinkEffect " +
+        "Tk2dPlayRandomAnimationOnEnable ToolBoomerang ToolEquipChecker ToolHudIcon ToolItemStatesLiquid ToolRing ToolTutorialMsg TrackTriggerObjects " +
+        "TransformLayoutGrid TransitionPoint TrapBridgeFlip Trapdoor TreasureTracker TreasureTrackerPointer TriggerActivateComponent TriggerEnterEvent " +
+        "UISelectionList UmbrellaWindObject UnMaggotRegion UnityMessageListener VectorCurveAnimator VentRegion VibrationPlayer WaitForHeroInPosition " +
+        "WalkArea WalkSlope Walker WalkerV2 WeaverHeatLamp WeaverLift WeaverSpeedPanel WindRegion WitchBindEffects tk2dAnimationTriggerFlipScale " +
+        "tk2dAnimationTriggerResponder").Split(' ');
+    /// These ask to be told when somebody arrives or leaves. In a room that means player 1, whom the game moves.
+    private static readonly HashSet<string> waits = new((
+        "HeroTriggerFader HeroWaterController Remasker LookAnimNPC SpawnStagMenu HeroEnterSceneXResponder BossSceneController RandomAudioStart " +
+        "BlackThreadState IgnoreHeroCollision HeroInPositionDelayedEvent TriggerEnterEvent WeaverHeatLamp BellBench AreaTitleController RegionSetAudio " +
+        "ClockworkHatchling ManualLift BounceBalloon Trapdoor NPCControlBase CogMultiHitter CollectableItemPickup SurfaceWaterRegion TempGate " +
+        "TrackTriggerObjects MazeCorpseSpawner ConveyorZone ActivateOnDoubleJump SceneAppearanceRegion").Split(' '));
+
+    private const BindingFlags Own = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+
+    /// With the scripts they are built on, up to the engine. Generic ones share their code with all sorts of others.
+    private static IEnumerable<Type> Types() {
+        var found = new HashSet<Type>();
+        foreach (var n in names)
+            for (var t = typeof(HeroController).Assembly.GetType(n); t != null && t != typeof(MonoBehaviour) && typeof(MonoBehaviour).IsAssignableFrom(t); t = t.BaseType)
+                if (!t.IsGenericType && t.Assembly == typeof(HeroController).Assembly) found.Add(t);
+        return found;
+    }
+
+    private static readonly Dictionary<Type, FieldInfo[]> memories = new();
+    private static readonly string[] deliberate = { "inside", "subscribed", "captured", "damaging", "setOn" };
+
+    /// Many remember the first Hornet they have seen, or her buttons. They should mean the current one.
+    public static void Remind(object script, HeroController hero) {
+        if (hero == null) return;
+        var type = script.GetType();
+        if (!memories.TryGetValue(type, out var fields)) {
+            var all = new List<FieldInfo>();
+            for (var t = type; t != null && t != typeof(MonoBehaviour) && t != typeof(object); t = t.BaseType)
+                foreach (var f in t.GetFields(Own)) {
+                    string n = f.Name.ToLowerInvariant();
+                    if (deliberate.Any(d => n.StartsWith(d.ToLowerInvariant()))) continue;
+                    if (f.FieldType == typeof(HeroController) || f.FieldType == typeof(HeroActions) || (f.FieldType == typeof(Transform) || f.FieldType == typeof(GameObject)) && (n.Contains("hero") || n is "player" or "playertransform")) all.Add(f);
+                }
+            memories[type] = fields = all.ToArray();
+        }
+        foreach (var f in fields) {
+            var v = f.GetValue(script);
+            switch (v) {
+                case HeroController h: if (h != hero && h != null) f.SetValue(script, hero); break;
+                case HeroActions a: if (a != GameManager.UnsafeInstance.inputHandler.inputActions) f.SetValue(script, GameManager.UnsafeInstance.inputHandler.inputActions); break;
+                case Transform t: if (t != null && t != hero.transform && Coop.Slots.Exists(s => s.Hero != null && s.Hero.transform == t)) f.SetValue(script, hero.transform); break;
+                case GameObject g: if (g != null && g != hero.gameObject && Coop.Slots.Exists(s => s.Hero != null && s.Hero.gameObject == g)) f.SetValue(script, hero.gameObject); break;
+            }
+        }
+    }
+
+    /// Somebody leaves the game: nobody may go on looking for their Hornet.
+    public static void Forget(HeroController gone, HeroController stays) {
+        if (gone == null || stays == null) return;
+        var known = types ??= new HashSet<Type>(Types());
+        foreach (var m in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            if (m is SetParticleScale dust && dust.parentBody == gone.rb2d) { dust.hasParentBody = false; dust.unparented = true; } // left lying around
+            else if (m != null && known.Contains(m.GetType()) && !m.transform.IsChildOf(gone.transform) && Coop.Of(m.transform) == null) Remind(m, stays);
+    }
+    private static HashSet<Type> types;
+
+    [HarmonyPatch]
+    private static class RunPatch {
+        private static readonly HashSet<string> messages = new() { "Update", "FixedUpdate", "LateUpdate", "LateFixedUpdate" };
+        private static IEnumerable<MethodBase> TargetMethods() {
+            foreach (var t in Types()) foreach (var m in t.GetMethods(Own))
+                if (messages.Contains(m.Name) && !m.IsAbstract && m.ReturnType == typeof(void) && m.GetParameters().Length == 0) yield return m;
+        }
+        private static bool Prefix(MonoBehaviour __instance, out Routing.Scope __state) => Routing.EnterScript(__instance, true, out __state);
+        private static void Finalizer(Routing.Scope __state) => Routing.Back(__state);
+    }
+
+    [HarmonyPatch]
+    private static class LifePatch {
+        private static readonly HashSet<string> messages = new() { "Awake", "Start", "OnEnable", "OnDisable", "OnDestroy" };
+        private static IEnumerable<MethodBase> TargetMethods() {
+            foreach (var t in Types()) foreach (var m in t.GetMethods(Own))
+                if (messages.Contains(m.Name) && !m.IsAbstract && m.ReturnType == typeof(void) && m.GetParameters().Length == 0) yield return m;
+        }
+        private static void Prefix(MonoBehaviour __instance, MethodBase __originalMethod, out Routing.Scope __state) => Routing.EnterLife(__instance, waits.Contains(__originalMethod.DeclaringType.Name), __originalMethod.Name is "OnDisable" or "OnDestroy", out __state);
+        private static void Finalizer(Routing.Scope __state) => Routing.Back(__state);
+    }
+
+    /// Announcements that go to everybody who has put their name down, and not only to state machines.
+    [HarmonyPatch(typeof(EventRegister), nameof(EventRegister.ReceiveEvent))]
+    private static class NoticePatch {
+        private static bool Prefix(EventRegister __instance, out Routing.Scope __state) => Routing.Hear(__instance, out __state);
+        private static void Finalizer(Routing.Scope __state) => Routing.Back(__state);
+    }
+
+    // ---- talking to people, sitting down, opening things ---------------------------------------
+
+    private class Near {
+        public InteractManager.InteractableReference Current; public int Frames;
+        /// The arrow hangs on this, so everybody has their own.
+        private readonly List<InteractManager.InteractableReference> own = new();
+        public InteractManager.InteractableReference Own(InteractManager.InteractableReference of, bool first) {
+            own.RemoveAll(o => o.Interactable == null);
+            if (first) return of;
+            var r = own.Find(o => o.Interactable == of.Interactable);
+            if (r == null) own.Add(r = new InteractManager.InteractableReference(of.Interactable, of.Transform, of.PromptOffset));
+            return r;
+        }
+    }
+    private static readonly Dictionary<Slot, Near> near = new();
+    private static readonly List<InteractManager.InteractableReference> everything = new();
+    private static bool busy;
+
+    private static bool Reaches(InteractableBase i, Slot s) {
+        foreach (var c in i.insideColliders) if (c != null && Coop.Of(c.transform) == s) return true;
+        foreach (var c in i.localInsideColliders) if (c != null && Coop.Of(c.transform) == s) return true;
+        return false;
+    }
+
+    /// The game looks for the thing nearest to "the" Hornet. Everybody gets their own, with its own arrow above it.
+    [HarmonyPatch(typeof(InteractManager), "Update")]
+    private static class InteractPatch {
+        private static bool Prefix(InteractManager __instance) {
+            if (busy) return true;
+            var m = __instance;
+            if (!Coop.Joined) {
+                if (near.Count > 0) { foreach (var p in near) if (p.Key == Coop.Slots[0]) m.currentInteractable = p.Value.Current; else Hide(p.Value); near.Clear(); m.player = null; }
+                return true;
+            }
+            if (near.Count == 0) { near[Coop.Slots[0]] = new Near { Current = m.currentInteractable, Frames = m.canInteractFrames }; m.currentInteractable = null; }
+            foreach (var k in near.Keys.Where(k => !Coop.Slots.Contains(k)).ToList()) { Hide(near[k]); near.Remove(k); }
+            everything.Clear(); everything.AddRange(m.allInteractables);
+            busy = true;
+            try {
+                foreach (var s in Coop.Slots.ToArray()) {
+                    if (!Coop.Slots.Contains(s)) continue;
+                    if (!near.TryGetValue(s, out var n)) near[s] = n = new Near();
+                    Coop.As(s, () => {
+                        m.allInteractables.Clear();
+                        if (s.Alive && !Rules.CanHelp(s)) foreach (var i in everything) if (i.Interactable != null && (Reaches(i.Interactable, s) || s.Index == 0 && !Coop.Slots.Exists(o => o != s && Reaches(i.Interactable, o)))) m.allInteractables.Add(n.Own(i, s.Index == 0));
+                        var had = m.allInteractables.ToArray();
+                        m.player = s.Hero != null ? s.Hero.transform : null; m.currentInteractable = n.Current; m.canInteractFrames = n.Frames;
+                        Routing.Toucher = s;
+                        try { if (s.Hero != null) m.Update(); }
+                        finally {
+                            Routing.Toucher = null;
+                            n.Current = m.currentInteractable; n.Frames = m.canInteractFrames; m.currentInteractable = null;
+                            // Things may have come and gone meanwhile.
+                            foreach (var i in had) if (!m.allInteractables.Contains(i)) everything.RemoveAll(e => e.Interactable == i.Interactable);
+                            foreach (var i in m.allInteractables) if (!everything.Exists(e => e.Interactable == i.Interactable)) everything.Add(i);
+                        }
+                    });
+                }
+            } finally {
+                busy = false;
+                m.allInteractables.Clear(); m.allInteractables.AddRange(everything);
+                m.player = null;
+            }
+            return false;
+        }
+    }
+
+    private static void Hide(Near n) {
+        if (n.Current?.Prompt != null) { n.Current.Prompt.Hide(); n.Current.Prompt = null; }
+        n.Current = null;
+    }
+
+    /// Somebody's arrow goes away when the thing does.
+    private static void Drop(Func<InteractManager.InteractableReference, bool> which) {
+        var m = ManagerSingleton<InteractManager>.UnsafeInstance;
+        if (m == null) return;
+        foreach (var n in near.Values) {
+            if (n.Current == null || !which(n.Current)) continue;
+            if (n.Current == m.currentInteractable) { n.Current = null; continue; }
+            var was = m.currentInteractable;
+            m.currentInteractable = n.Current; n.Current = null;
+            try { m.ClearCurrentInteractible(); } finally { m.currentInteractable = was; }
+        }
+    }
+    [HarmonyPatch(typeof(InteractManager), nameof(InteractManager.RemoveInteractible))]
+    private static class GonePatch {
+        private static void Prefix(InteractableBase interactible) { if (Coop.Joined) Drop(r => r.Interactable == interactible); everything.RemoveAll(r => r.Interactable == interactible); }
+    }
+    [HarmonyPatch(typeof(InteractManager), "ResetState")]
+    private static class ResetPatch { private static void Prefix() { Drop(_ => true); everything.Clear(); Engaged = null; } }
+    public static void Forget() => Drop(_ => true);
+
+    /// Who is talking to somebody, resting or going through a door at the moment.
+    public static Slot Engaged { get; private set; }
+    [HarmonyPatch(typeof(InteractManager), nameof(InteractManager.BlockingInteractable), MethodType.Setter)]
+    private static class EngagedPatch {
+        // Getting one's control back ends it, but not for somebody else.
+        private static bool Prefix(InteractableBase value) => value != null || !Coop.Joined || Engaged == null || !Coop.Slots.Contains(Engaged) || Engaged.Index == Coop.Cur || InteractManager.BlockingInteractable == null;
+        private static void Postfix(InteractableBase value, bool __runOriginal) {
+            if (!__runOriginal) return;
+            if (value == null) Engaged = null; else if (Coop.Joined && (Engaged == null || !Coop.Slots.Contains(Engaged))) Engaged = Coop.Current; }
+    }
+    public static bool With(Transform t, out Slot s) {
+        s = Engaged;
+        if (s == null || !Coop.Slots.Contains(s) || t == null || InteractManager.BlockingInteractable is not { } i || i == null) return false;
+        return t.IsChildOf(i.transform) || i.transform.IsChildOf(t);
+    }
+    /// Being hit ends a conversation, but only one's own.
+    [HarmonyPatch(typeof(InteractManager), "OnHeroInterrupted")]
+    private static class InterruptPatch { private static bool Prefix() => !Coop.Joined || Engaged == null || (Routing.Sender >= 0 ? Routing.Sender : Coop.Cur) == Engaged.Index; }
+
+    // ---- water -------------------------------------------------------------------------------
+
+    /// Water knows one swimmer. When the first gets out, it forgets that there are others.
+    [HarmonyPatch(typeof(SurfaceWaterRegion), "OnTriggerExit2D")]
+    private static class WaterPatch {
+        private static void Prefix(SurfaceWaterRegion __instance, Collider2D collision) { if (Coop.Joined && collision.GetComponent<HeroWaterController>() is { IsInWater: true }) __instance.isHeroInside = true; }
+        private static void Postfix(SurfaceWaterRegion __instance, Collider2D collision) {
+            if (!Coop.Joined) return;
+            foreach (var s in Coop.Slots) if (s.Alive && s.Hero.gameObject != collision.gameObject && s.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } && __instance.Bounds.Contains(new Vector3(s.Hero.transform.position.x, Mathf.Min(s.Hero.transform.position.y, __instance.Bounds.max.y - 0.01f), __instance.Bounds.center.z))) {
+                __instance.isHeroInside = true; __instance.heroColliderInside = s.Hero.col2d;
+                SurfaceWaterRegion._insideRegions.Add(__instance);
+            }
+        }
+    }
+}
