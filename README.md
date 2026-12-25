@@ -122,5 +122,6 @@ virtual controllers; it does nothing unless `$SSSS_BOX` is set, and isn't in the
 - `tools/run-headless.sh` runs the dev copy in an invisible session without sound or input devices.
 - `tools/snippet.sh tests/random.cs 240` plays at random and checks the rules in every frame.
 - `tools/play.sh` plays the dev copy on the desktop, with its own saves.
+- `studio/play.sh` plays it with a menu for making videos: any room or boss, abilities, equipment, hiding the display, recording. See `studio/README.md`.
 - `tools/package.sh` makes what a release consists of, `tools/release.sh` publishes it; `tools/janus-session.sh` runs the handler in a real Janus session on an invisible screen.
 - `SplitScreen/Scripts.cs` lists the game's scripts that keep "the" Hornet in mind and have to be told which one is meant; after a game update, look there first.

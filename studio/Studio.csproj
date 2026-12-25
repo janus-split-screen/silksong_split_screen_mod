@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../common.props" />
+  <PropertyGroup><AssemblyName>SplitScreenStudio</AssemblyName></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="SplitScreen" HintPath="../SplitScreen/bin/SplitScreen.dll" Private="false" />
+  </ItemGroup>
+</Project>
