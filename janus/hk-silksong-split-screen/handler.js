@@ -3,10 +3,6 @@
 // 5.4.23.6 and Doorstop from BepInEx's: up to 4 players in ONE game (Game.localMultiplayer), which gets every player's controller. One shared
 // view that splits when the players are far apart.
 //
-// The handler "hollow-knight-silksong" of the handler hub is something else: a game for every player, connected by
-// the SSMP mod. Both can be installed. Janus takes the first folder by name, and "hk-..." comes before
-// "hollow-knight-..."; take this folder away to have the other one back. Both use the same saves of a profile.
-//
 // - Mod and loader are put into the per-session mirror: the Steam install is never written. A BepInEx in the install,
 //   and its mods, stay out of these sessions (mirrorExclude).
 // - Unity finds its data folder beside the real path of the executable, and keeps its "already running" lock
