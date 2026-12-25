@@ -3,10 +3,12 @@
 
 This mod lets you play Hollow Knight: Silksong in Split-Screen with up to 4 players.
 
+([Click here for the original Hollow Knight](https://github.com/janus-split-screen/hollow_knight_split_screen_mod)).
+
 [Click to watch the trailer:](https://www.youtube.com/watch?v=K0p7_RxkwfA)
 
 <a href="https://www.youtube.com/watch?v=K0p7_RxkwfA">
-  <img src="media/thumbnail.png" width="300" alt="Silksong Thumbnail">
+  <img src="media/thumbnail.png" width="480" alt="Silksong Thumbnail">
 </a>
 
 # Features
