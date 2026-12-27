@@ -638,6 +638,12 @@ public static class Routing {
                 if (!self.TryGetValue(type, out var f)) self[type] = f = AccessTools.Field(type, "<>4__this");
                 if (f?.GetValue(routine) is not HeroController h || Coop.Of(h) is not { } s) return;
                 routine = Coop.Wrap(s, type.Name.StartsWith("<Die>") && Rules.DiesAlone(s) ? Rules.DieAlone(s) : routine);
+            } else if (type.DeclaringType == typeof(BouncePod) || type.DeclaringType == typeof(BounceShared) || type.DeclaringType == typeof(BounceBalloon)) {
+                // Pulling somebody onto a flower or balloon goes on being about them, not about player 1.
+                if (!self.TryGetValue(type, out var f)) self[type] = f = AccessTools.Field(type, "hc");
+                var s = Coop.Of(f?.GetValue(routine) is HeroController h ? h : HeroController.instance);
+                if (s == null) return;
+                routine = Coop.Wrap(s, routine);
             } else if (__instance != null && type.Assembly == typeof(HeroController).Assembly && __instance is not (GameManager or UIManager or CameraController or InputHandler)) {
                 // What somebody has set off goes on being about them.
                 var s = Whose(__instance, false, out bool part);

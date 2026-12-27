@@ -39,12 +39,18 @@ public struct Vitals {
 public struct Statics {
     private HeroTalkAnimation talk; private HeroPerformanceRegion song; private CollectableItemHeroReaction reaction; private HeroChargeEffects charge;
     private bool boxOff; private int control;
+    // Diving onto flowers and balloons. The last attack is kept one higher, so that a new player has none.
+    private int attack, pulls, pullControl, pullAnimation; private BouncePod pod; private BounceBalloon balloon;
 
     public static Statics Read() => new() { talk = HeroTalkAnimation._instance, song = HeroPerformanceRegion._instance, reaction = CollectableItemHeroReaction._instance,
-        charge = ManagerSingleton<HeroChargeEffects>.UnsafeInstance, boxOff = HeroBox.Inactive, control = HeroController.ControlVersion };
+        charge = ManagerSingleton<HeroChargeEffects>.UnsafeInstance, boxOff = HeroBox.Inactive, control = HeroController.ControlVersion,
+        attack = BouncePod._lastAttackCount + 1, pod = BouncePod._currentBouncer, balloon = BounceBalloon.activeBalloon,
+        pulls = BounceShared.pullingCount, pullControl = BounceShared.controlVersion, pullAnimation = BounceShared.animationVersion };
     public void Write() {
         HeroTalkAnimation._instance = talk; HeroPerformanceRegion._instance = song; CollectableItemHeroReaction._instance = reaction;
         ManagerSingleton<HeroChargeEffects>.UnsafeInstance = charge; HeroBox.Inactive = boxOff; HeroController.ControlVersion = control;
+        BouncePod._lastAttackCount = attack - 1; BouncePod._currentBouncer = pod; BounceBalloon.activeBalloon = balloon;
+        BounceShared.pullingCount = pulls; BounceShared.controlVersion = pullControl; BounceShared.animationVersion = pullAnimation;
     }
 }
 
@@ -100,7 +106,7 @@ public static class Coop {
     public static int Cur { get; private set; }
     public static Slot Current => Slots[Cur];
     public static Slot Pending; // joining: their Hornet is being loaded
-    public static bool Pausing; // the pause menu was opened by somebody other than player 1
+    public static Slot Pauser; // who has opened the pause menu
 
     /// How players who have left were doing. Forgotten when somebody rests.
     public static readonly Dictionary<int, Vitals> Left = new();

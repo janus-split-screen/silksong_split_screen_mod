@@ -567,6 +567,27 @@ public static class Rules {
         }
     }
 
+    // ---- teleporting, from the pause menu ---------------------------------------------------
+
+    private static (Slot Who, Slot To)? jump; // until the game goes on
+
+    /// For somebody who is stuck or left behind. It doesn't bring anybody back to life.
+    public static bool CanTeleport(Slot who, Slot to) => who != to && to.Alive && who.Hero != null && Living(who);
+
+    public static void Teleport(Slot who, Slot to) => jump = (who, to);
+
+    private static void Jump() {
+        if (jump is not { } j || !Coop.Playing) return;
+        jump = null;
+        if (!Coop.Slots.Contains(j.Who) || !Coop.Slots.Contains(j.To) || !CanTeleport(j.Who, j.To)) return;
+        var h = j.To.Hero;
+        // In the air they may be above spikes: then to where they stood last.
+        Vector2 at = !h.cState.onGround && j.To.HasSafe ? j.To.Safe : (Vector2) h.transform.position;
+        Appear(j.Who, at);
+        Views.StartAt(j.Who, j.To);
+        Plugin.Log.LogInfo($"Player {j.Who.Id + 1} teleported to player {j.To.Id + 1}");
+    }
+
     // ---- every frame -----------------------------------------------------------------------
 
     private static bool Settled(Slot lead) {
@@ -582,6 +603,7 @@ public static class Rules {
             foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s)) Coop.As(s, () => { int was = Routing.Sender; Routing.Sender = s.Index; try { EventRegister.SendEvent(EventRegisterEvents.HeroHealed); } finally { Routing.Sender = was; } });
             healed.Clear();
         }
+        Jump();
         WatchArena();
         // Holding Up to help doesn't look up as well, nor does it right after that.
         foreach (var s in Coop.Slots) if (s.Helping && s.Hero != null) {

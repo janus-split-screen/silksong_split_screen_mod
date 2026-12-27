@@ -203,6 +203,7 @@ public static class Controls {
     public static void WatchPause(InputHandler ih) {
         if (!Coop.Joined || !ih.acceptingInput || !ih.PauseAllowed || Swallow) return;
         if (gm.GameState != GameState.PLAYING || PlayerData.instance.disablePause) return; // while paused player 1's set listens to everybody
-        foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null && s.Actions.Pause.WasPressed) { gm.StartCoroutine(gm.PauseGameToggle(true)); return; }
+        if (ih.inputActions.Pause.WasPressed) Coop.Pauser = Coop.Slots[0]; // the game pauses for them itself
+        foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null && s.Actions.Pause.WasPressed) { Coop.Pauser = s; gm.StartCoroutine(gm.PauseGameToggle(true)); return; }
     }
 }

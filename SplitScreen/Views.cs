@@ -74,6 +74,7 @@ public static class Views {
         var go = new GameObject("SplitScreenCompositor");
         UnityEngine.Object.DontDestroyOnLoad(go);
         compositor = go.AddComponent<Compositor>();
+        Camera.onPostRender -= Drawn; Camera.onPostRender += Drawn;
     }
 
     // ---- who is where ----------------------------------------------------------------------
@@ -482,7 +483,7 @@ public static class Views {
         compositor.Follow(main, hud);
     }
 
-    /// The room sets the brightness of player 1's light only. The others' follow it, and don't add up in a crowd.
+    /// The room sets the colour and brightness of player 1's light only. The others' follow, and don't add up in a crowd.
     private static void Lights() {
         var first = Coop.Slots[0].Hero.heroLight;
         if (first == null) return;
@@ -491,6 +492,8 @@ public static class Views {
             if (s.Hero == null || s.Hero.heroLight == null) continue;
             float alone = s.InPlay || s.State == Presence.Waiting ? 1f : 0f;
             for (int j = 0; j < i; j++) if (Coop.Slots[j].Hero != null && Coop.Slots[j].State is Presence.Active or Presence.Waiting) alone = Mathf.Min(alone, Mathf.Clamp01((Vector2.Distance(Coop.Slots[j].Hero.transform.position, s.Hero.transform.position) - 2f) / 8f));
+            s.Hero.heroLight.BaseColor = first.BaseColor;
+            s.Hero.heroLight.MaterialColor = first.MaterialColor;
             s.Hero.heroLight.Alpha = first.Alpha * alone;
         }
     }
@@ -503,6 +506,7 @@ public static class Views {
         float hidden = 1f;
         foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, s)) { mid += o.Focus; n++; hidden = Mathf.Min(hidden, o.Secret); }
         Blackout(n == 0 ? 1f : hidden);
+        Cover(s, n == 0);
         foreach (var o in Coop.Slots) {
             if (o.Hero == null || o.Hero.vignette == null) continue;
             var t = o.Hero.vignette.transform;
@@ -533,11 +537,59 @@ public static class Views {
             if (!inside && s.Hero != null) foreach (var m in MaskerBlackout._insideMasks) if (m is Component c && c != null && c.GetComponent<Collider2D>() is { } area && area.IsTouching(s.Hero.col2d)) { inside = true; break; }
             s.Secret = Mathf.MoveTowards(s.Secret, inside ? 1f : 0f, Time.deltaTime * 2.5f);
         }
+        foreach (var c in covers.Values) {
+            var inside = new bool[Coop.Max]; bool anybody = false;
+            foreach (var s in Coop.Slots) {
+                if (s.Hero != null) foreach (var area in c.Areas) if (area != null && area.IsTouching(s.Hero.col2d)) inside[s.Id] = true;
+                anybody |= inside[s.Id];
+            }
+            foreach (var s in Coop.Slots) { float to = !anybody || inside[s.Id] ? 1f : 0f; c.Part[s.Id] = c.Seen ? Mathf.MoveTowards(c.Part[s.Id], to, Time.deltaTime * 2.5f) : to; }
+            c.Seen = true;
+        }
     }
+
+    /// Other covers work the other way round: while somebody is in a passage they black out the room around it.
+    private class Around { public SpriteRenderer[] Sprites; public Collider2D[] Areas; public readonly float[] Part = new float[Coop.Max]; public bool Seen; }
+    private static readonly Dictionary<Remasker, Around> covers = new();
+    private static readonly List<(SpriteRenderer Sprite, float Alpha)> dimmed = new();
+
+    /// Those who aren't in the passage go on seeing the room. Lasts until this view has been drawn.
+    private static void Cover(Slot view, bool nobody) {
+        Uncover();
+        if (nobody) return;
+        foreach (var c in covers.Values) {
+            float part = 1f;
+            foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, view)) part = Mathf.Min(part, c.Part[o.Id]);
+            if (part >= 1f) continue;
+            foreach (var r in c.Sprites) {
+                if (r == null) continue;
+                var color = r.color;
+                dimmed.Add((r, color.a));
+                color.a *= part; r.color = color;
+            }
+        }
+    }
+    private static void Uncover() {
+        foreach (var (r, a) in dimmed) if (r != null) { var color = r.color; color.a = a; r.color = color; }
+        dimmed.Clear();
+    }
+    private static void Drawn(Camera c) { if (c == main) Uncover(); }
+
+    [HarmonyPatch(typeof(Remasker), "OnEnable")]
+    private static class CoverOn {
+        private static void Postfix(Remasker __instance) {
+            Component black = __instance.inverse ? __instance : __instance.linkedInverseGroup;
+            if (__instance.blackoutMask || black == null) return;
+            covers[__instance] = new Around { Sprites = black.GetComponentsInChildren<SpriteRenderer>(true), Areas = __instance.GetComponentsInChildren<Collider2D>(true) };
+        }
+    }
+    [HarmonyPatch(typeof(Remasker), "OnDisable")]
+    private static class CoverOff { private static void Postfix(Remasker __instance) => covers.Remove(__instance); }
 
     private static void Release() {
         if (!Ours) return;
         Blackout(1f);
+        Uncover();
         Ours = Visible = false;
         GiveBack();
         if (GameCameras.instance != null) GameCameras.instance.tk2dCam.ZoomFactor = 1f;

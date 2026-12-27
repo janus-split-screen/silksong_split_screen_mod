@@ -19,7 +19,7 @@
     <Publicize Include="Assembly-CSharp" IncludeCompilerGeneratedMembers="false" IncludeVirtualMembers="false" />
     <Publicize Include="PlayMaker" IncludeCompilerGeneratedMembers="false" IncludeVirtualMembers="false" />
     <Reference Include="Assembly-CSharp;Assembly-CSharp-firstpass;PlayMaker;TeamCherry.TK2D;TeamCherry.SharedUtils;TeamCherry.Localization;TeamCherry.NestedFadeGroup;netstandard;Unity.TextMeshPro;Unity.Addressables;Unity.ResourceManager" HintPath="$(Managed)/%(Identity).dll" Private="false" />
-    <Reference Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.Physics2DModule;UnityEngine.AudioModule;UnityEngine.AnimationModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.ParticleSystemModule;UnityEngine.ScreenCaptureModule;UnityEngine.ImageConversionModule;UnityEngine.UI;UnityEngine.UIModule;UnityEngine.TextRenderingModule;UnityEngine.VideoModule" HintPath="$(Managed)/%(Identity).dll" Private="false" />
+    <Reference Include="UnityEngine;UnityEngine.CoreModule;UnityEngine.Physics2DModule;UnityEngine.AudioModule;UnityEngine.AnimationModule;UnityEngine.IMGUIModule;UnityEngine.InputLegacyModule;UnityEngine.ParticleSystemModule;UnityEngine.ScreenCaptureModule;UnityEngine.ImageConversionModule;UnityEngine.UI;UnityEngine.UIModule;UnityEngine.TextRenderingModule;UnityEngine.VideoModule;UnityEngine.UnityWebRequestModule" HintPath="$(Managed)/%(Identity).dll" Private="false" />
     <Reference Include="BepInEx;0Harmony" HintPath="$(GamePath)/BepInEx/core/%(Identity).dll" Private="false" />
   </ItemGroup>
 </Project>

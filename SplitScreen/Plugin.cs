@@ -12,10 +12,10 @@ public enum Toughness { Off, Light, Normal, Hard }
 public enum ExitRule { WaitForEverybody, FirstPlayer }
 public enum Divider { Diagonal, Straight }
 
-[BepInPlugin("splitscreen.coop", "Split Screen", "0.4.7")]
+[BepInPlugin("splitscreen.coop", "Split Screen", "0.4.8")]
 public class Plugin : BaseUnityPlugin {
     public static ManualLogSource Log;
-    public static ConfigEntry<bool> KeyboardOnly, Split, DynamicZoom;
+    public static ConfigEntry<bool> KeyboardOnly, Split, DynamicZoom, CheckUpdates;
     public static readonly ConfigEntry<Cloak>[] Cloaks = new ConfigEntry<Cloak>[Coop.Max];
     public static ConfigEntry<DeathRule> Death;
     public static ConfigEntry<ExitRule> Exits;
@@ -39,6 +39,7 @@ public class Plugin : BaseUnityPlugin {
         Split = Config.Bind("View", "Split the camera", true, "Off: always one view.");
         DynamicZoom = Config.Bind("View", "Zoom out when players spread out", true, "");
         Line = Config.Bind("View", "Dividing line", Divider.Diagonal, "");
+        CheckUpdates = Config.Bind("Updates", "Say when there is a newer version", true, "Asks github.com at every start. Nothing is downloaded or installed by itself.");
         ZoomOut = Config.Bind("Keys", "Zoom out", KeyCode.Minus, "Controllers: right stick down");
         ZoomIn = Config.Bind("Keys", "Zoom in", KeyCode.Equals, "Controllers: right stick up");
         ZoomReset = Config.Bind("Keys", "Reset zoom", KeyCode.Alpha0, "Controllers: press the right stick");
@@ -46,6 +47,7 @@ public class Plugin : BaseUnityPlugin {
         var go = new GameObject("SplitScreen") { hideFlags = HideFlags.HideAndDontSave };
         DontDestroyOnLoad(go);
         go.AddComponent<EarlyDriver>(); go.AddComponent<LateDriver>(); go.AddComponent<Hud>();
+        if (CheckUpdates.Value) EarlyDriver.Instance.StartCoroutine(Update.Check(Info.Metadata.Version));
         new Harmony("splitscreen.coop").PatchAll(typeof(Plugin).Assembly);
         Log.LogInfo("Split Screen loaded");
     }

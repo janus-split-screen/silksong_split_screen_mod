@@ -113,7 +113,10 @@ public static class Scripts {
             foreach (var t in Types()) foreach (var m in t.GetMethods(Own))
                 if (messages.Contains(m.Name) && !m.IsAbstract && m.ReturnType == typeof(void) && m.GetParameters().Length == 0) yield return m;
         }
-        private static bool Prefix(MonoBehaviour __instance, out Routing.Scope __state) => Routing.EnterScript(__instance, true, out __state);
+        private static bool Prefix(MonoBehaviour __instance, out Routing.Scope __state) {
+            __state = default;
+            return Bounce.Dealing && __instance is BouncePod || Routing.EnterScript(__instance, true, out __state);
+        }
         private static void Finalizer(Routing.Scope __state) => Routing.Back(__state);
     }
 
