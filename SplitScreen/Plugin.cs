@@ -62,7 +62,7 @@ public class EarlyDriver : MonoBehaviour {
 
 [DefaultExecutionOrder(32000)]
 public class LateDriver : MonoBehaviour {
-    private void LateUpdate() => Views.Frame();
+    private void LateUpdate() { Views.Frame(); Ears.Frame(); }
     private void OnEnable() => UnityEngine.SceneManagement.SceneManager.sceneLoaded += Look.Entered;
     private void OnDisable() => UnityEngine.SceneManagement.SceneManager.sceneLoaded -= Look.Entered;
 }
