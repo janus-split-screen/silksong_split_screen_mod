@@ -18,7 +18,7 @@ This mod lets you play Hollow Knight: Silksong in Split-Screen with up to 4 play
 - Players can join and leave mid-game at any time. Join by pressing "Start" with a second controller.
 - Each player gets a unique color.
 - The camera dynamically splits as players walk apart. This even works for up to four players!
-- Zoom out/in with the D-pad.
+- Zoom in/out easily.
 - Revive dead players by sacrificing half your masks.
 - 100% local multiplayer means there is no lag, and no multiplayer desyncs.
 
