@@ -51,17 +51,12 @@ else
   run --uninstall; check "uninstall" '[ "$(option)" = "\"\"" ] && [ ! -e "$G/BepInEx" ] && [ ! -e "$G/run_bepinex.sh" ] && [ -f "$G/$EXE_LINUX" ]'
 
   echo "== Linux, run again to update"; make_game update linux none; run
-  P="$G/BepInEx/plugins"; M="$G/BepInEx/.installed-by-splitscreen"; printf 'new mod' > "$T/new.dll"
+  P="$G/BepInEx/plugins"; printf 'new mod' > "$T/new.dll"
   run --from "$T/new.dll"; check "the mod" '[ "$(cat "$P/SplitScreen.dll")" = "new mod" ]'
   run; check "offline, the installed mod stays" '[ "$(cat "$P/SplitScreen.dll")" = "new mod" ]'
   mkdir "$P/own folder"; mv "$P/SplitScreen.dll" "$P/own folder/"
   run --from "$T/pkg/SplitScreen.dll"; check "in a folder of its own, no second copy" 'cmp -s "$P/own folder/SplitScreen.dll" "$T/pkg/SplitScreen.dll" && [ ! -e "$P/SplitScreen.dll" ]'
-  # As if an earlier installer had put an older BepInEx there.
-  older_bepinex() { printf 'old loader' > "$G/BepInEx/core/BepInEx.dll"; printf '%s %s\n' 5.4.22.0 "$(printf 'old loader' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)" > "$M"; }
-  older_bepinex; run; check "BepInEx of ours" '[ "$(cat "$G/BepInEx/core/BepInEx.dll" | wc -c)" -gt 1000 ] && grep -q "^5.4.23.6 " "$M"'
-  : > "$M"; run; check "the empty mark of earlier installers" '[ -f "$M" ] && [ ! -s "$M" ]'
-  older_bepinex; printf 'changed' > "$G/BepInEx/core/BepInEx.dll"; run; check "a changed BepInEx stays" '[ "$(cat "$G/BepInEx/core/BepInEx.dll")" = changed ]'
-  rm "$M"; run; check "somebody else's BepInEx stays" '[ "$(cat "$G/BepInEx/core/BepInEx.dll")" = changed ] && [ ! -e "$M" ]'
+  printf 'their loader' > "$G/BepInEx/core/BepInEx.dll"; run; check "BepInEx that is there stays" '[ "$(cat "$G/BepInEx/core/BepInEx.dll")" = "their loader" ]'
   run --uninstall; check "uninstall finds it there" '[ ! -e "$P/own folder/SplitScreen.dll" ]'
 
   echo "== Linux, own launch options"; make_game own linux 'gamemoderun %command% -x'

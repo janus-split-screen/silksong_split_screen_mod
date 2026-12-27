@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the Split Screen mod on Linux (also Steam Deck) and, started by install_mac.command, on macOS: finds the game, puts BepInEx and the newest
-# version of the mod in, and sets the Steam launch options. Run it again to update the mod, and BepInEx if it came from here. What differs per game is in game.conf.
+# version of the mod in, and sets the Steam launch options. Run it again to update the mod. What differs per game is in game.conf.
 # Keep it working with macOS's bash 3.2.
 set -u
 
@@ -26,7 +26,6 @@ BEPINEX_URL=${BEPINEX_URL:-https://github.com/BepInEx/BepInEx/releases/download/
 SHA_linux=f8ac87a97fb1ef85451c04ace1fddb7dd7eb0b079c179b989d6bc462c98bd365
 SHA_macos=2e711e21f6570da964fce4654b1976500dbe043f61778bce0008500078564638
 SHA_windows=6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755
-BEPINEX_DLL=780f175821781c14fdc349bf214603b7bab594ac556aecb1f6679b80248133f0 # BepInEx.dll of that version, in all three
 MOD_URL=${MOD_URL:-https://github.com/$REPO/releases/latest/download/SplitScreen.dll}
 OS=${OS_NAME:-$(uname -s)}
 MARK=BepInEx/.installed-by-splitscreen
@@ -181,10 +180,6 @@ fetch_mod() {
   die "The mod can't be downloaded. Check the internet connection, or download SplitScreen.dll yourself and run: bash install_linux.sh --from SplitScreen.dll"
 }
 
-older() { # version than
-  awk -v a="$1" -v b="$2" 'BEGIN { split(a,x,"."); split(b,y,"."); for (i=1;i<=4;i++) if (x[i]+0 != y[i]+0) exit !(x[i]+0 < y[i]+0); exit 1 }'
-}
-
 install_bepinex() { # folder build
   if [ -f "$1/BepInEx/core/BepInEx.Unity.Mono.dll" ] || [ -f "$1/BepInEx/core/BepInEx.Core.dll" ]; then
     die "BepInEx 6 is installed in $1. This mod needs BepInEx 5: remove BepInEx 6 first."
@@ -195,27 +190,15 @@ install_bepinex() { # folder build
     macos) kind=macos_universal; sum=$SHA_macos; loader=libdoorstop.dylib ;;
     windows) kind=win_x64; sum=$SHA_windows; loader=winhttp.dll ;;
   esac
-  # The mark says what this installer put there: the version and the checksum of BepInEx.dll. It used to be empty.
-  local dll="$1/BepInEx/core/BepInEx.dll" was= had=
-  if [ -f "$dll" ] && [ -f "$1/$MARK" ]; then
-    read -r was had < <(tr -d '\r' < "$1/$MARK")
-    [ -n "$was" ] || was=5.4.23.6 had=780f175821781c14fdc349bf214603b7bab594ac556aecb1f6679b80248133f0
-  fi
-  if [ -f "$dll" ] && [ -f "$1/$loader" ]; then
-    if [ -z "$was" ]; then say "BepInEx is there already. This installer didn't put it there, so it stays as it is."; return; fi
-    if [ "$(sha256 "$dll")" != "$had" ]; then say "BepInEx has been changed since it was installed, so it stays as it is."; return; fi
-    if ! older "$was" "$BEPINEX"; then say "BepInEx is up to date."; return; fi
-    say "Updating BepInEx $was to $BEPINEX..."
-  else
-    say "Downloading BepInEx $BEPINEX (the mod loader)..."
-  fi
+  if [ -f "$1/BepInEx/core/BepInEx.dll" ] && [ -f "$1/$loader" ]; then say "BepInEx is there already."; return; fi
+  say "Downloading BepInEx $BEPINEX (the mod loader)..."
   zip="$TMP/bepinex-$kind.zip"
   [ -f "$zip" ] || get "$BEPINEX_URL/BepInEx_${kind}_$BEPINEX.zip" "$zip" || die "BepInEx can't be downloaded. Check the internet connection."
   [ "$(sha256 "$zip")" = "$sum" ] || die "The BepInEx download is damaged (wrong checksum). Run the installer again."
   # Only what was not there before is ours to remove later.
-  local ours=; [ -d "$1/BepInEx" ] && [ -z "$was" ] || ours=yes
+  local ours=; [ -d "$1/BepInEx" ] || ours=yes
   unpack "$zip" "$1" || die "Can't write to $1"
-  [ -z "$ours" ] || printf '%s %s\n' "$BEPINEX" "$BEPINEX_DLL" > "$1/$MARK"
+  [ -z "$ours" ] || : > "$1/$MARK"
 }
 
 # Unity 6 removes the loader's object when the first scene comes, unless it is hidden.

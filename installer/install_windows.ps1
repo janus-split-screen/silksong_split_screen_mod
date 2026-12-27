@@ -1,5 +1,5 @@
 # Installs the Split Screen mod on Windows: finds the game, puts BepInEx and the newest version of the mod in.
-# Run it again to update the mod, and BepInEx if it came from here. What differs per game is in game.conf. Keep it working with Windows PowerShell 5.1.
+# Run it again to update the mod. What differs per game is in game.conf. Keep it working with Windows PowerShell 5.1.
 param(
     [string]$GameDir,   # the game's folder, if it isn't found by itself
     [switch]$Uninstall, # take the mod out again
@@ -17,7 +17,6 @@ $name = $conf.NAME
 $bepinex = '5.4.23.6'
 $bepinexUrl = if ($env:BEPINEX_URL) { $env:BEPINEX_URL } else { "https://github.com/BepInEx/BepInEx/releases/download/v$bepinex" }
 $bepinexSha = '6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755'
-$bepinexDll = '780f175821781c14fdc349bf214603b7bab594ac556aecb1f6679b80248133f0' # BepInEx.dll of that version
 $modUrl = if ($env:MOD_URL) { $env:MOD_URL } else { "https://github.com/$($conf.REPO)/releases/latest/download/SplitScreen.dll" }
 $mark = 'BepInEx\.installed-by-splitscreen'
 
@@ -86,19 +85,8 @@ function Install-BepInEx($dir, $tmp) {
     foreach ($six in 'BepInEx\core\BepInEx.Unity.Mono.dll', 'BepInEx\core\BepInEx.Core.dll') {
         if (Test-Path -LiteralPath (Join-Path $dir $six)) { Fail "BepInEx 6 is installed in $dir. This mod needs BepInEx 5: remove BepInEx 6 first." }
     }
-    # The mark says what this installer put there: the version and the checksum of BepInEx.dll. It used to be empty.
-    $dll = Join-Path $dir 'BepInEx\core\BepInEx.dll'
-    $was = $null; $had = $null
-    if ((Test-Path -LiteralPath $dll) -and (Test-Path -LiteralPath (Join-Path $dir $mark))) {
-        $was, $had = "$(Get-Content -LiteralPath (Join-Path $dir $mark) -Raw)".Trim() -split '\s+'
-        if (-not $was) { $was = '5.4.23.6'; $had = '780f175821781c14fdc349bf214603b7bab594ac556aecb1f6679b80248133f0' }
-    }
-    if ((Test-Path -LiteralPath $dll) -and (Test-Path -LiteralPath (Join-Path $dir 'winhttp.dll'))) {
-        if (-not $was) { Write-Host "BepInEx is there already. This installer didn't put it there, so it stays as it is."; return }
-        if ((Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash -ne $had) { Write-Host 'BepInEx has been changed since it was installed, so it stays as it is.'; return }
-        if ([version]$was -ge [version]$bepinex) { Write-Host 'BepInEx is up to date.'; return }
-        Write-Host "Updating BepInEx $was to $bepinex..."
-    } else { Write-Host "Downloading BepInEx $bepinex (the mod loader)..." }
+    if ((Test-Path -LiteralPath (Join-Path $dir 'BepInEx\core\BepInEx.dll')) -and (Test-Path -LiteralPath (Join-Path $dir 'winhttp.dll'))) { Write-Host 'BepInEx is there already.'; return }
+    Write-Host "Downloading BepInEx $bepinex (the mod loader)..."
     $zip = Join-Path $tmp 'bepinex.zip'
     if (-not (Test-Path -LiteralPath $zip)) {
         try { Invoke-WebRequest -Uri "$bepinexUrl/BepInEx_win_x64_$bepinex.zip" -OutFile $zip -UseBasicParsing }
@@ -106,11 +94,11 @@ function Install-BepInEx($dir, $tmp) {
     }
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $bepinexSha) { Fail 'The BepInEx download is damaged (wrong checksum). Run the installer again.' }
     # Only what was not there before is ours to remove later.
-    $ours = $was -or -not (Test-Path -LiteralPath (Join-Path $dir 'BepInEx'))
+    $ours = -not (Test-Path -LiteralPath (Join-Path $dir 'BepInEx'))
     $unpacked = Join-Path $tmp 'bepinex'
     if (-not (Test-Path -LiteralPath $unpacked)) { Expand-Archive -LiteralPath $zip -DestinationPath $unpacked }
     Get-ChildItem -LiteralPath $unpacked -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $dir -Recurse -Force }
-    if ($ours) { Set-Content -LiteralPath (Join-Path $dir $mark) -Value "$bepinex $bepinexDll" }
+    if ($ours) { Set-Content -LiteralPath (Join-Path $dir $mark) -Value '' }
 }
 
 # The mod, wherever it is among the plugins: some have it in a folder of its own.
