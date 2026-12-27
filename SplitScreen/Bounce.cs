@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
@@ -79,6 +80,75 @@ public static class Bounce {
                 __instance.doingBouncePull = false;
             }
             pulling[__instance] = Coop.Current;
+        }
+    }
+
+    // ---- balloons ----------------------------------------------------------------------------------
+
+    /// A balloon remembers one bounce. Somebody else's hit would end it and leave the first one held in mid-air,
+    /// so what it remembers is kept for every player.
+    private class Rise { public Stack Routines; public System.Action End; public bool Pulling, Cancelled; }
+    /// The balloon's own fields hold one player's; the others' wait here.
+    private class Rises { public Slot Bound; public readonly Dictionary<Slot, Rise> All = new(); }
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BounceBalloon, Rises> balloons = new();
+    private static readonly System.Reflection.FieldInfo BalloonRoutines = AccessTools.Field(typeof(BounceBalloon), "bounceRoutines");
+
+    private class Stack { public object List; } // a Stack<Coroutine>, which the build can't name
+
+    private static Rise Store(BounceBalloon b, Rise into) {
+        into.Routines = new Stack { List = BalloonRoutines.GetValue(b) };
+        into.End = b.onBounceEnd; into.Pulling = b.bouncePullStarted; into.Cancelled = b.attackCancelled;
+        return into;
+    }
+
+    private static void Bind(BounceBalloon b, Slot s) {
+        if (!Coop.Joined && !balloons.TryGetValue(b, out _)) return;
+        var all = balloons.GetOrCreateValue(b);
+        if (all.Bound == s) return;
+        if (all.Bound == null) { all.Bound = s; return; }
+        if (!all.All.TryGetValue(all.Bound, out var old)) all.All[all.Bound] = old = new Rise();
+        Store(b, old);
+        all.All.TryGetValue(s, out var next);
+        BalloonRoutines.SetValue(b, next?.Routines.List ?? System.Activator.CreateInstance(BalloonRoutines.FieldType));
+        b.onBounceEnd = next?.End; b.bouncePullStarted = next?.Pulling ?? false; b.attackCancelled = next?.Cancelled ?? false;
+        all.Bound = s;
+    }
+
+    [HarmonyPatch]
+    private static class BalloonPatch {
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new[] { "Hit", "CancelBounce" }.Select(n => (System.Reflection.MethodBase) AccessTools.Method(typeof(BounceBalloon), n));
+        private static void Prefix(BounceBalloon __instance) => Bind(__instance, Coop.Current);
+    }
+
+    /// Every step of a bounce is about the one who is bouncing.
+    [HarmonyPatch(typeof(BounceBalloon), "Bounce")]
+    private static class RisePatch {
+        private static void Postfix(BounceBalloon __instance, ref IEnumerator __result) {
+            if (Coop.Joined) __result = Coop.Wrap(Coop.Current, Bound(__instance, Coop.Current, __result));
+        }
+        private static IEnumerator Bound(BounceBalloon b, Slot s, IEnumerator inner) {
+            while (true) {
+                Bind(b, s);
+                if (!inner.MoveNext()) yield break;
+                yield return inner.Current;
+            }
+        }
+    }
+
+    /// Attacking ends one's own rise, not somebody else's.
+    [HarmonyPatch(typeof(BounceBalloon), "Update")]
+    private static class LetGoPatch {
+        private static void Prefix(BounceBalloon __instance, out bool __state) => __state = __instance.attackCancelled;
+        private static void Postfix(BounceBalloon __instance, bool __state) {
+            if (!Coop.Joined || !balloons.TryGetValue(__instance, out var all) || all.Bound == null) return;
+            __instance.attackCancelled = __state;
+            foreach (var s in Coop.Slots) {
+                bool pressed = false;
+                Coop.As(s, () => pressed = GameManager.instance.inputHandler.inputActions.Attack.WasPressed);
+                if (!pressed) continue;
+                if (s == all.Bound) __instance.attackCancelled = true;
+                else if (all.All.TryGetValue(s, out var rise)) rise.Cancelled = true;
+            }
         }
     }
 }
