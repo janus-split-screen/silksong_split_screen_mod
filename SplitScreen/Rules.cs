@@ -46,7 +46,61 @@ public static class Rules {
             h.rb2d.simulated = false;
             PlayerData.instance.isInvincible = true;
             s.Talker = null; s.Locks.Clear();
+            Rinse(h);
         });
+    }
+
+    /// The deep sea's salt shakes the screen and the controller until it is washed off. The game does that when it puts them
+    /// back, which somebody who is down or off the stage never is.
+    private static void Rinse(HeroController h) {
+        if (!h.cState.inSaltWater && !h.cState.isSalted && h.saltAmount <= 0f) return;
+        foreach (var r in new[] { h.saltDeathAnticCameraRumble, h.saltDeathAnticScreenRumble, h.saltedCameraRumble, h.saltedScreenRumble, h.slightlySaltedCameraRumble, h.slightlySaltedScreenRumble }) r.CancelShake();
+        foreach (var f in new[] { h.saltWaterFlash, h.saltAnticFlash }) if (h.spriteFlash.IsFlashing(true, f)) h.spriteFlash.CancelRepeatingFlash(f);
+        h.saltWaterFlash = h.saltAnticFlash = default;
+        h.cState.inSaltWater = h.cState.isSalted = false;
+        h.ResetSaltEffect();
+        EventRegister.SendEvent(EventRegisterEvents.SaltUpdateHealth);
+    }
+
+    /// Where the story makes Hornet ill, the game takes hold of player 1 and darkens the room around them.
+    internal const string Sickness = "Weakness Scene";
+    /// The states of that scene while Hornet is ill. It comes to rest in several others, before and after.
+    private static readonly HashSet<string> ill = new() { "Take Control", "Weakness Start", "Weak Walk Start", "Weak Walk Idle", "Walk In Extra", "Weak Rise To Idle",
+        "Facing L?", "Facing R?", "Turn", "Restart Weak Idle", "Walk L", "Walk R", "Try Attack", "Attack Antic", "Jump Antic", "Jump", "Start Fall", "Fall", "Land",
+        "Weak Start", "Fade", "Audio Fade", "Get Up" };
+    private static PlayMakerFSM sickness; private static float look;
+
+    // Not whether they have control: falling on spikes gives it back for a while.
+    private static bool Ill => sickness != null && sickness.isActiveAndEnabled && ill.Contains(sickness.ActiveStateName);
+
+    /// The others are ill with them: they walk along, and step out again when player 1 is well.
+    private static void Unwell(Slot lead) {
+        if (sickness == null && Time.time >= look) { look = Time.time + 1f; var o = GameObject.Find(Sickness); if (o != null) sickness = o.LocateMyFSM("Control"); }
+        if (!Ill || lead.State != Presence.Active || lead.Hero == null) return;
+        foreach (var s in Coop.Slots) if (s.Index > 0 && s.Hero != null && s.Health > 0 && s.State is Presence.Active or Presence.Waiting) { Hide(s); walkers.Add(s); }
+    }
+
+    /// Those who came through an exit behind player 1, and are seen walking in behind them.
+    private static readonly HashSet<Slot> walkers = new();
+
+    /// They can't be moved by the game yet, so they are shown doing what player 1 does, a step behind.
+    private static void WalkIn(Slot s, Slot lead) {
+        var h = s.Hero; var first = lead.Hero;
+        bool shown = walkers.Contains(s) && lead.State == Presence.Active && first != null && first.isHeroInPosition && first.renderer.enabled && !first.cState.dead && !first.cState.hazardDeath
+            && gm.GameState is GameState.ENTERING_LEVEL or GameState.PLAYING;
+        if (first != null) {
+            var to = first.transform.position + (shown ? Vector3.right * ((first.cState.facingRight ? -1.1f : 1.1f) * s.Index) : Vector3.zero);
+            // When player 1 turns round they cross to the other side on foot.
+            if (shown && h.renderer.enabled) to.x = Mathf.MoveTowards(h.transform.position.x, to.x, (Mathf.Abs(first.rb2d.linearVelocity.x) + 4f) * Time.deltaTime);
+            h.transform.position = to;
+        }
+        if (h.renderer.enabled != shown) h.renderer.enabled = shown;
+        if (!shown) return;
+        var scale = h.transform.localScale; scale.x = first.transform.localScale.x; h.transform.localScale = scale;
+        h.cState.facingRight = first.cState.facingRight;
+        h.StopAnimationControl();
+        var theirs = h.animCtrl.animator; var shownNow = first.animCtrl.animator; var clip = shownNow.CurrentClip;
+        if (clip != null && (theirs.CurrentClip != clip || !theirs.Playing && shownNow.Playing)) theirs.Play(clip);
     }
 
     /// Takes a Hornet off the stage. They follow player 1 until they can step out again.
@@ -63,7 +117,7 @@ public static class Rules {
         var h = s.Hero;
         if (h == null) return;
         bool dead = s.State == Presence.Dead || s.Health <= 0;
-        s.State = Presence.Active; s.Exit = null; s.Timer = 0f; s.Talker = null;
+        s.State = Presence.Active; s.Exit = null; s.Timer = 0f; s.Talker = null; walkers.Remove(s);
         Coop.As(s, () => {
             Cancel(h, s.Index);
             h.StopAllCoroutines();
@@ -287,6 +341,7 @@ public static class Rules {
                 if (s == lead) continue;
                 if (wiped) Coop.As(s, () => { PlayerData.instance.health = 0; PlayerData.instance.silk = 0; s.Back = 1f; });
                 Hide(s);
+                if (!wiped && !s.Fallen && s.Health > 0) walkers.Add(s);
             }
             quiet.Clear();
             Coop.Use(0);
@@ -509,6 +564,28 @@ public static class Rules {
         return true;
     }
 
+    private static Rect extent;
+    private static int roomOf;
+
+    /// Out of the world. Some rooms go on past their size, like the open sea, which is several times as wide: there the
+    /// ways out and the water say how far.
+    private static bool Beyond(Vector2 p) {
+        if (p.x >= -3f && p.y >= -3f && p.x <= gm.sceneWidth + 3f && p.y <= gm.sceneHeight + 3f) return false;
+        var scene = gm.gameObject.scene.handle;
+        if (gm.tilemap != null) scene = gm.tilemap.gameObject.scene.handle;
+        if (scene != roomOf) {
+            roomOf = scene;
+            extent = Rect.MinMaxRect(0f, 0f, gm.sceneWidth, gm.sceneHeight);
+            foreach (var t in TransitionPoint.TransitionPoints) if (t != null && t.GetComponent<Collider2D>() is { } c) Take(c.bounds);
+            foreach (var w in Object.FindObjectsByType<SurfaceWaterRegion>(FindObjectsSortMode.None)) Take(w.Bounds);
+        }
+        return p.x < extent.xMin - 3f || p.y < extent.yMin - 3f || p.x > extent.xMax + 3f || p.y > extent.yMax + 3f;
+        static void Take(Bounds b) {
+            if (b.size == Vector3.zero) return;
+            extent = Rect.MinMaxRect(Mathf.Min(extent.xMin, b.min.x), Mathf.Min(extent.yMin, b.min.y), Mathf.Max(extent.xMax, b.max.x), Mathf.Max(extent.yMax, b.max.y));
+        }
+    }
+
     /// The one who was missing may have died or left: let somebody walk in again.
     private static void WatchArena() {
         var w = Coop.Slots.Find(o => o.State == Presence.Waiting && o.Exit.Fight);
@@ -592,19 +669,20 @@ public static class Rules {
 
     private static bool Settled(Slot lead) {
         var h = lead.Hero;
-        return Coop.Playing && lead.State == Presence.Active && h != null && h.isHeroInPosition && !h.cState.transitioning && !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning
+        return Coop.Playing && !Ill && lead.State == Presence.Active && h != null && h.isHeroInPosition && !h.cState.transitioning && !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning
             && h.renderer.enabled && (!h.controlReqlinquished && h.acceptingInput || PlayerData.instance.atBench);
     }
 
     public static void Tick() {
         var lead = Coop.Slots[0];
-        if (room != gm.sceneName) { room = gm.sceneName; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; foreach (var s in Coop.Slots) s.HasSafe = false; }
+        if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; foreach (var s in Coop.Slots) s.HasSafe = false; }
         if (healed.Count > 0 && lead.Hero != null && Coop.Playing) {
             foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s)) Coop.As(s, () => { int was = Routing.Sender; Routing.Sender = s.Index; try { EventRegister.SendEvent(EventRegisterEvents.HeroHealed); } finally { Routing.Sender = was; } });
             healed.Clear();
         }
         Jump();
         WatchArena();
+        Unwell(lead);
         // Holding Up to help doesn't look up as well, nor does it right after that.
         foreach (var s in Coop.Slots) if (s.Helping && s.Hero != null) {
             if (!Up(s)) { s.Helping = false; continue; }
@@ -646,7 +724,7 @@ public static class Rules {
                             Views.StartAt(o, s);
                         }
                     }
-                    bool outside = Coop.Playing && !h.cState.transitioning && !h.cState.dead && !h.cState.hazardDeath && gm.sceneWidth > 1f && (p.x < -3f || p.y < -3f || p.x > gm.sceneWidth + 3f || p.y > gm.sceneHeight + 3f);
+                    bool outside = Coop.Playing && !h.cState.transitioning && !h.cState.dead && !h.cState.hazardDeath && gm.sceneWidth > 1f && Beyond(p);
                     s.Outside = outside ? s.Outside + Time.deltaTime : 0f;
                     if (s.Outside > 0.7f) {
                         s.Outside = 0f;
@@ -678,7 +756,7 @@ public static class Rules {
                     break;
                 case Presence.Following:
                     if (i == 0) break;
-                    if (lead.Hero != null) h.transform.position = lead.Hero.transform.position;
+                    WalkIn(s, lead);
                     if (lead.State == Presence.Active && !Settled(lead)) { s.Timer = 0f; break; }
                     s.Timer += Time.deltaTime;
                     if (s.Timer < 0.15f || !Coop.Playing) break;

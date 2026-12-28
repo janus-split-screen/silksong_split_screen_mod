@@ -23,7 +23,8 @@ public static class Views {
     public static float HX { get; private set; } = 14.4f;
     private static float ShiftX => HX / 2f;
     private static float ShiftY => HY / 2f;
-    private const float Tolerance = 0.7f, Margin = 1.4f, Gone = 490f, Same = 0.03f;
+    private const float Tolerance = 0.7f, Margin = 1.4f, Gone = 490f;
+    internal const float Same = 0.03f;
 
     private class Group {
         public readonly List<Slot> Members = new();
@@ -239,7 +240,15 @@ public static class Views {
 
     private static bool Differ(Slot a, Slot b) => (a.View - b.View).sqrMagnitude >= Same * Same;
 
+    private static string leaving; // the room whose way out is being taken
+
     private static void Solve() {
+        // On the way out the picture stays as it is while it fades. The game's own camera may well be somewhere else.
+        if (gm.GameState == GameState.EXITING_LEVEL && leaving == null) leaving = gm.sceneName;
+        if (leaving != null) {
+            if (gm.GameState == GameState.EXITING_LEVEL && gm.sceneName == leaving) return;
+            if (gm.GameState != GameState.EXITING_LEVEL) leaving = null;
+        }
         var viewers = Viewers();
         empty = viewers.Count == 0;
         float dt = Time.deltaTime, raw = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
@@ -462,6 +471,10 @@ public static class Views {
         if (Visible) {
             int w = main.pixelWidth, h = main.pixelHeight;
             var was = main.targetTexture;
+            // With black bars the camera draws into part of the screen. Its pictures are the size of that part, and it has to fill them.
+            var lens = main.GetComponent<tk2dCamera>();
+            var part = main.rect; var set = lens != null ? lens.CameraSettings.rect : part;
+            if (lens != null) lens.CameraSettings.rect = new Rect(0f, 0f, 1f, 1f); // it puts this on the camera before every picture
             Rendering = true;
             try {
                 for (int i = 1; i < shown.Count; i++) {
@@ -472,15 +485,31 @@ public static class Views {
                         pictures[i - 1] = p = new RenderTexture(w, h, 24, RenderTextureFormat.Default) { name = "SplitScreen" + i };
                     }
                     Place(shown[i]);
+                    Followers();
                     if (dark != null && dark.isActiveAndEnabled) dark.Render();
                     if (blur != null && blur.isActiveAndEnabled) blur.Render();
                     main.targetTexture = p;
+                    main.rect = new Rect(0f, 0f, 1f, 1f);
                     main.Render();
                 }
-            } finally { main.targetTexture = was; Rendering = false; }
+            } finally { main.targetTexture = was; main.rect = part; if (lens != null) lens.CameraSettings.rect = set; Rendering = false; }
         }
+        // Spikes and acid darken the screen of somebody who plays alone. The others play on: only that part of it.
+        foreach (var o in Coop.Slots) o.Dim = Mathf.MoveTowards(o.Dim, o.Alive && o.Hero.cState.hazardDeath ? 1f : 0f, Time.deltaTime * (o.Alive && o.Hero.cState.hazardDeath ? 2f : 2.5f));
         Place(shown.Count > 0 ? shown[0] : Coop.Slots[0]);
+        if (Visible) Followers();
         compositor.Follow(main, hud);
+        Overlays.Draw(main, hud, shown, pictures, Visible);
+    }
+
+    private static FollowCamera[] followers;
+    private static float looked;
+
+    /// Some things go wherever the camera goes, like the open sea, which is only about as wide as the screen. They come
+    /// along for everybody's picture.
+    private static void Followers() {
+        if (followers == null || Time.unscaledTime - looked > 1f || Time.unscaledTime < looked) { looked = Time.unscaledTime; followers = UnityEngine.Object.FindObjectsByType<FollowCamera>(FindObjectsSortMode.None); }
+        foreach (var f in followers) if (f != null && f.isActiveAndEnabled && f.gc != null) f.UpdatePosition();
     }
 
     /// The room sets the colour and brightness of player 1's light only. The others' follow, and don't add up in a crowd.
@@ -498,15 +527,22 @@ public static class Views {
         }
     }
 
+    /// How far this player's view is from where the camera stands now.
+    public static Vector3 From(Slot s) => main == null || holder == null ? Vector3.zero
+        : new Vector3(s.View.x + holder.position.x - main.transform.position.x, s.View.y + holder.position.y - main.transform.position.y, 0f);
+
+    private const float Bright = 6f; // how far around its middle the rim leaves the picture alone, about
+
     private static void Place(Slot s) {
         main.transform.position = new Vector3(s.View.x + holder.position.x, s.View.y + holder.position.y, game.z);
         moved = true; placed = main.transform.position;
-        // The dark rim around a Hornet is a picture the size of the screen. One per view, in the middle of those who share it.
-        Vector2 mid = Vector2.zero; int n = 0;
+        // The dark rim around a Hornet is a picture the size of the screen. One per view, in the middle of those who share it,
+        // and stretched so that it reaches as far beyond each of them as beyond somebody alone.
+        Vector2 low = s.Focus, high = s.Focus; int n = 0;
         float hidden = 1f;
-        foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, s)) { mid += o.Focus; n++; hidden = Mathf.Min(hidden, o.Secret); }
+        foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, s)) { low = Vector2.Min(low, o.Focus); high = Vector2.Max(high, o.Focus); n++; hidden = Mathf.Min(hidden, o.Secret); }
         Blackout(n == 0 ? 1f : hidden);
-        Cover(s, n == 0);
+        Cover(s, n == 0, n == 0 ? 1f : hidden);
         foreach (var o in Coop.Slots) {
             if (o.Hero == null || o.Hero.vignette == null) continue;
             var t = o.Hero.vignette.transform;
@@ -518,8 +554,9 @@ public static class Views {
                 continue;
             }
             bool alone = !Coop.Joined || n == 0 || empty; // in cutscenes it stays with the Hornet, who is far away
-            t.position = alone ? new Vector3(o.Hero.transform.position.x, o.Hero.transform.position.y, t.position.z) : new Vector3(mid.x / n, mid.y / n, t.position.z);
-            t.localScale = vignette * Zoom.Now;
+            t.position = alone ? new Vector3(o.Hero.transform.position.x, o.Hero.transform.position.y, t.position.z) : new Vector3((low.x + high.x) / 2f, (low.y + high.y) / 2f, t.position.z);
+            var stretch = alone ? Vector3.one : new Vector3(1f + (high.x - low.x) / (2f * Bright), 1f + (high.y - low.y) / (2f * Bright), 1f);
+            t.localScale = Vector3.Scale(vignette * Zoom.Now, stretch);
         }
     }
 
@@ -549,25 +586,30 @@ public static class Views {
     }
 
     /// Other covers work the other way round: while somebody is in a passage they black out the room around it.
-    private class Around { public SpriteRenderer[] Sprites; public Collider2D[] Areas; public readonly float[] Part = new float[Coop.Max]; public bool Seen; }
+    private class Around { public SpriteRenderer[] Sprites; public bool[] Light; public Collider2D[] Areas; public readonly float[] Part = new float[Coop.Max]; public bool Seen; }
     private static readonly Dictionary<Remasker, Around> covers = new();
+    /// The black shapes that go with the blackout of a passage and form its ragged edge.
+    private static readonly Dictionary<Remasker, SpriteRenderer[]> edges = new();
     private static readonly List<(SpriteRenderer Sprite, float Alpha)> dimmed = new();
 
     /// Those who aren't in the passage go on seeing the room. Lasts until this view has been drawn.
-    private static void Cover(Slot view, bool nobody) {
+    private static void Cover(Slot view, bool nobody, float blackout) {
         Uncover();
         if (nobody) return;
+        // Without the blackout they would be left standing in the middle of the room, over whoever is in the passage.
+        if (blackout < 1f) foreach (var sprites in edges.Values) foreach (var r in sprites) if (r != null) Dimmed(r, blackout);
         foreach (var c in covers.Values) {
-            float part = 1f;
-            foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, view)) part = Mathf.Min(part, c.Part[o.Id]);
+            float part = 1f, most = 0f;
+            foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, view)) { part = Mathf.Min(part, c.Part[o.Id]); most = Mathf.Max(most, c.Part[o.Id]); }
             if (part >= 1f) continue;
-            foreach (var r in c.Sprites) {
-                if (r == null) continue;
-                var color = r.color;
-                dimmed.Add((r, color.a));
-                color.a *= part; r.color = color;
-            }
+            // A black sheet goes as soon as somebody in this view isn't in the passage. Sunlight stays while somebody is.
+            for (int i = 0; i < c.Sprites.Length; i++) if (c.Sprites[i] != null) Dimmed(c.Sprites[i], c.Light[i] ? Mathf.Max(part, most) : part);
         }
+    }
+    private static void Dimmed(SpriteRenderer r, float part) {
+        var color = r.color;
+        dimmed.Add((r, color.a));
+        color.a *= part; r.color = color;
     }
     private static void Uncover() {
         foreach (var (r, a) in dimmed) if (r != null) { var color = r.color; color.a = a; r.color = color; }
@@ -578,18 +620,24 @@ public static class Views {
     [HarmonyPatch(typeof(Remasker), "OnEnable")]
     private static class CoverOn {
         private static void Postfix(Remasker __instance) {
+            if (__instance.blackoutMask) { edges[__instance] = __instance.GetComponentsInChildren<SpriteRenderer>(true); return; }
             Component black = __instance.inverse ? __instance : __instance.linkedInverseGroup;
-            if (__instance.blackoutMask || black == null) return;
-            covers[__instance] = new Around { Sprites = black.GetComponentsInChildren<SpriteRenderer>(true), Areas = __instance.GetComponentsInChildren<Collider2D>(true) };
+            if (black == null) return;
+            var sprites = black.GetComponentsInChildren<SpriteRenderer>(true);
+            // What only brightens is light, and so is the rest of a group like that, except what is drawn like scenery.
+            bool Screen(SpriteRenderer r) => r.sharedMaterial != null && r.sharedMaterial.shader.name.Contains("Screen");
+            bool glow = Array.Exists(sprites, Screen);
+            covers[__instance] = new Around { Sprites = sprites, Light = Array.ConvertAll(sprites, r => Screen(r) || glow && r.sharedMaterial != null && r.sharedMaterial.shader.name != "Sprites/Lit"), Areas = __instance.GetComponentsInChildren<Collider2D>(true) };
         }
     }
     [HarmonyPatch(typeof(Remasker), "OnDisable")]
-    private static class CoverOff { private static void Postfix(Remasker __instance) => covers.Remove(__instance); }
+    private static class CoverOff { private static void Postfix(Remasker __instance) { covers.Remove(__instance); edges.Remove(__instance); } }
 
     private static void Release() {
         if (!Ours) return;
         Blackout(1f);
         Uncover();
+        Overlays.Release();
         Ours = Visible = false;
         GiveBack();
         if (GameCameras.instance != null) GameCameras.instance.tk2dCam.ZoomFactor = 1f;
@@ -624,6 +672,8 @@ public static class Views {
             else foreach (var s in Coop.Slots) if (s.Weight > 0f) { Part(s); Fill(shown.FindIndex(o => !Differ(o, s))); }
             plain.SetPass(0);
             GL.Begin(GL.TRIANGLES);
+            if (grid) foreach (var g in groups) { Box(g.Cell); Darken(g.Members[0]); }
+            else foreach (var s in Coop.Slots) if (s.Weight > 0f) { Part(s); Darken(s); }
             if (grid) foreach (var g in groups) {
                 if (g.Cell.xMax < HX - 0.1f) Line(new Vector2(g.Cell.xMax, g.Cell.yMin), new Vector2(g.Cell.xMax, g.Cell.yMax), 1f);
                 if (g.Cell.yMin > -HY + 0.1f) Line(new Vector2(g.Cell.xMin, g.Cell.yMin), new Vector2(g.Cell.xMax, g.Cell.yMin), 1f);
@@ -665,6 +715,15 @@ public static class Views {
             GL.Begin(GL.TRIANGLES);
             for (int i = 1; i + 1 < shape.Count; i++) foreach (var p in new[] { shape[0], shape[i], shape[i + 1] }) { var u = Unit(p); GL.TexCoord2(u.x, u.y); GL.Vertex3(u.x, u.y, 0f); }
             GL.End();
+        }
+
+        /// Unless somebody else is looking at the same picture.
+        private void Darken(Slot s) {
+            float dark = s.Dim;
+            foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, s)) dark = Mathf.Min(dark, o.Dim);
+            if (dark <= 0f || shape.Count < 3) return;
+            GL.Color(new Color(0f, 0f, 0f, dark));
+            for (int i = 1; i + 1 < shape.Count; i++) foreach (var p in new[] { shape[0], shape[i], shape[i + 1] }) { var u = Unit(p); GL.Vertex3(u.x, u.y, 0f); }
         }
 
         private static void Line(Vector2 a, Vector2 b, float alpha) {

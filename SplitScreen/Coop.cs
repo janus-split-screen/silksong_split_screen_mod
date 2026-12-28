@@ -85,6 +85,7 @@ public class Slot {
 
     // Owned by Views.
     public Vector2 Focus, Cam, Vel, View, Lag, Site, Aim;
+    public float Dim; // their part of the screen goes dark, as after spikes
     public float Look;
     public int Mask, Group;
     public bool HasAim;
@@ -339,7 +340,7 @@ public static class Look {
     /// Shared: pictures of somebody else, with Hornet only in some of them.
     private class Double { public Renderer Renderer; public Slot Slot; public tk2dSprite Shared; }
     private static readonly List<Double> doubles = new();
-    private static readonly HashSet<string> shared = new() { "Coral Tendril Cln", "Silk Boss Cln", "Phantom Cln", "Lost Lace Cln" };
+    private static readonly HashSet<string> shared = new() { "Coral Tendril Cln", "Silk Boss Cln", "Phantom Cln", "Lost Lace Cln", "Mite Trap Cln", "Swamp Shaman Cln", "Bone Beast Child Call Cln" };
 
     private static bool Shows(string picture) => picture != null && picture.IndexOf("hornet", StringComparison.OrdinalIgnoreCase) >= 0 && !picture.Contains("flash");
 

@@ -37,16 +37,16 @@ public static class Menu {
         }
         foreach (var t in s.GetComponentsInChildren<RectTransform>(true)) if (t.name is "TopFleur" or "BottomFleur") places.Add(t);
 
-        Add(buttons[0], () => Controls.FindFree() != null ? "Add a Player" : "Add a Player (no free controller)", () => page == 0 && Coop.Slots.Count < Coop.Max, _ => {
+        Add(buttons[0], () => Lang.T(Controls.FindFree() != null ? "Add a Player" : "Add a Player (no free controller)"), () => page == 0 && Coop.Slots.Count < Coop.Max, _ => {
             if (Controls.FindFree() is { } pad) { Controls.Wanted = pad; UIManager.instance.TogglePauseGame(); }
         });
-        for (int i = 1; i < Coop.Max; i++) { int id = i; Add(buttons[0], () => "Remove " + Launch.Name(id), () => page == 0 && Coop.ById(id) != null, _ => { Coop.Leave(Coop.ById(id)); Refresh(0); }); }
-        Add(buttons[0], () => "Split Screen Options", () => page == 0, _ => { page = 1; Refresh(0); });
-        Add(buttons[0], () => "Cheats and Fixes", () => page == 0 && Coop.Joined, _ => { page = 3; Refresh(0); });
+        for (int i = 1; i < Coop.Max; i++) { int id = i; Add(buttons[0], () => Lang.T("Remove {0}", Launch.Name(id)), () => page == 0 && Coop.ById(id) != null, _ => { Coop.Leave(Coop.ById(id)); Refresh(0); }); }
+        Add(buttons[0], () => Lang.T("Split Screen Options"), () => page == 0, _ => { page = 1; Refresh(0); });
+        Add(buttons[0], () => Lang.T("Cheats and Fixes"), () => page == 0 && Coop.Joined, _ => { page = 3; Refresh(0); });
         fixes = items.Count - 1;
         for (int i = 0; i < Coop.Max; i++) {
             int id = i;
-            Add(buttons[0], () => "Teleport " + Launch.Name(Mover.Id) + " to " + Launch.Name(id), () => page == 3 && Coop.ById(id) is { } to && Rules.CanTeleport(Mover, to), _ => {
+            Add(buttons[0], () => Lang.T("Teleport {0} to {1}", Launch.Name(Mover.Id), Launch.Name(id)), () => page == 3 && Coop.ById(id) is { } to && Rules.CanTeleport(Mover, to), _ => {
                 Rules.Teleport(Mover, Coop.ById(id)); UIManager.instance.TogglePauseGame();
             });
         }
@@ -58,15 +58,15 @@ public static class Menu {
         Toggle("Split the camera", Plugin.Split);
         Cycle(() => "Dividing line", Plugin.Line, new[] { "Diagonal", "Straight" }, () => page == 1);
         Toggle("Zoom out automatically", Plugin.DynamicZoom);
-        Add(buttons[0], () => "Player colours", () => page == 1, _ => { page = 2; Refresh(0); });
+        Add(buttons[0], () => Lang.T("Player colours"), () => page == 1, _ => { page = 2; Refresh(0); });
         colours = items.Count - 1;
-        Toggle("Player 1 uses keyboard only", Plugin.KeyboardOnly, () => Controls.Waiting ? " (no free controller)" : "");
+        Toggle("Player 1 uses keyboard only", Plugin.KeyboardOnly, () => Controls.Waiting ? Lang.T(" (no free controller)") : "");
         for (int i = 0; i < Coop.Max; i++) { int id = i; Cycle(() => Launch.Name(id), Plugin.Cloaks[id], Enum.GetNames(typeof(Cloak)), () => page == 2 && Coop.ById(id) != null); }
-        Add(buttons[0], () => "Back", () => page > 0, _ => Back());
+        Add(buttons[0], () => Lang.T("Back"), () => page > 0, _ => Back());
 
-        void Toggle(string name, BepInEx.Configuration.ConfigEntry<bool> e, Func<string> more = null) => Add(buttons[0], () => name + ": " + (e.Value ? "On" : "Off") + more?.Invoke(), () => page == 1, _ => { e.Value = !e.Value; Refresh(-1); }, true);
+        void Toggle(string name, BepInEx.Configuration.ConfigEntry<bool> e, Func<string> more = null) => Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T(name), Lang.T(e.Value ? "On" : "Off")) + more?.Invoke(), () => page == 1, _ => { e.Value = !e.Value; Refresh(-1); }, true);
         void Cycle<T>(Func<string> name, BepInEx.Configuration.ConfigEntry<T> e, string[] words, Func<bool> show) where T : struct, Enum {
-            Add(buttons[0], () => name() + ": " + words[(int) (object) e.Value], show, d => { e.Value = (T) Enum.ToObject(typeof(T), ((int) (object) e.Value + d + words.Length) % words.Length); Refresh(-1); }, true);
+            Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T(name()), Lang.T(words[(int) (object) e.Value])), show, d => { e.Value = (T) Enum.ToObject(typeof(T), ((int) (object) e.Value + d + words.Length) % words.Length); Refresh(-1); }, true);
         }
     }
 
@@ -113,10 +113,31 @@ public static class Menu {
             p.position = new Vector3(p.position.x, rows[0].transform.parent.TransformPoint(new Vector3(0f, y, 0f)).y, p.position.z);
         }
         if (select >= 0) { EventSystem.current.SetSelectedGameObject(null); rows[select].Select(); }
+        if (select >= 0) Turn(rows);
     }
+
+    private const float TurnTime = 0.18f;
+    private static readonly List<CanvasGroup> turning = new();
+    private static float turned;
+
+    /// Another page: what is on it comes into view, instead of being there all at once. The menus run while the game
+    /// stands still, so by the clock on the wall.
+    private static void Turn(List<MenuSelectable> rows) {
+        Shown(1f);
+        turning.Clear();
+        foreach (var r in rows) turning.Add(r.GetComponent<CanvasGroup>() is { } g ? g : r.gameObject.AddComponent<CanvasGroup>());
+        turned = Time.unscaledTime;
+        Shown(0f);
+    }
+    private static void Shown(float alpha) { foreach (var g in turning) if (g != null) g.alpha = alpha; }
 
     /// Controllers come and go while the menu is open.
     public static void Tick() {
+        if (turning.Count > 0) {
+            float part = screen != null && screen.isActiveAndEnabled ? (Time.unscaledTime - turned) / TurnTime : 1f;
+            Shown(Mathf.SmoothStep(0f, 1f, part));
+            if (part >= 1f) turning.Clear();
+        }
         if (screen == null || !screen.isActiveAndEnabled) return;
         foreach (var i in items) if (i.Go != null && i.Go.activeSelf && i.Label() is var l && i.Text.text != l) i.Text.text = l;
     }

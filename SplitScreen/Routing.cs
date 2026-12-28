@@ -26,6 +26,7 @@ public static class Routing {
         public Transform At;
         public float Next, Head;
         public bool Loose; // made by a health display and hung onto it afterwards
+        public bool Lead;  // about player 1 whoever is closer
         public bool? Stage; // does things to a Hornet, like laying them down or waking them up
         public Slot Pin;    // whose scene it is playing
         public Slot Prey; public float Bitten; // whom it is biting, and since when
@@ -65,6 +66,7 @@ public static class Routing {
             b.Head = hp != null && hp.hp >= 200 ? 6f : 2f;
         }
         b.Loose = f.Name == "blue_health_display";
+        b.Lead = go.name == Rules.Sickness;
         bindings.Add(f, b);
         return b;
     }
@@ -353,7 +355,7 @@ public static class Routing {
         // The display itself adds the mask to the save data, so only one may.
         else if (e != null && b.Kind == Kind.Vitals && e.Name is "ADD BLUE HEALTH" or "ADD QUEUED BLUE HEALTH" or "ADD PURPLE HEALTH" && b.Owner.Index != Coop.Cur) return false;
         if (Running != null || e != null && Sender >= 0 || b.Pin != null) Pin(f, b, e);
-        var s = Choose(f, b);
+        var s = b.Lead ? Coop.Slots[0] : Choose(f, b);
         if (e != null && Sender >= 0 && e.Name == Bite && b.Kind == Kind.World) { s = Coop.Slots[Sender]; b.Prey = s; b.Bitten = Time.time; prey.Add(b); }
         // Whoever struck a guard gets the answer, not somebody who only stands closer.
         if (e != null && b.Kind == Kind.World && e.Name == "BLOCKED HIT" && striker is { Alive: true } && Coop.Slots.Contains(striker) && !Bites(b) && !(b.Pin != null && Held(b.Pin))) { s = striker; b.Next = Time.time + 0.3f; }
@@ -522,15 +524,31 @@ public static class Routing {
         if (enter || exit) {
             inside.TryGetValue(self.gameObject, out var set);
             if (enter) { if (set == null) inside[self.gameObject] = set = new(); set.Add(other); }
-            else if (set != null) {
-                set.Remove(other);
-                foreach (var c in set) if (c != null && c.isActiveAndEnabled && c.name == other.name && Coop.Of(c.transform) is { Alive: true } o && o != s) return false;
+            else {
+                if (set != null) {
+                    set.Remove(other);
+                    foreach (var c in set) if (c != null && c.isActiveAndEnabled && c.name == other.name && Coop.Of(c.transform) is { Alive: true } o && o != s) return false;
+                }
+                if (StillIn(self, other, s)) return false;
             }
         }
         scope = Save();
         Coop.Use(s.Index);
         Sender = -1; Toucher = s;
         return true;
+    }
+
+    /// Somebody may have been in there before anybody counted, like player 1 when the others join.
+    private static bool StillIn(Component self, Collider2D other, Slot leaving) {
+        bool body = other == leaving.Hero.col2d;
+        if (!body && other.gameObject != leaving.Hero.heroBox.gameObject) return false;
+        var areas = self.GetComponents<Collider2D>();
+        foreach (var o in Coop.Slots) {
+            if (o == leaving || !o.Alive) continue;
+            var theirs = body ? o.Hero.col2d : o.Hero.heroBox.GetComponent<Collider2D>();
+            foreach (var a in areas) if (a.isActiveAndEnabled && theirs != null && a.IsTouching(theirs)) return true;
+        }
+        return false;
     }
 
     /// Waits for somebody to walk in, and then locks the doors.
@@ -556,6 +574,12 @@ public static class Routing {
             }
             return Rules.EnterArena(who, __instance.Fsm.GameObject, who.Hero.transform == __0.transform);
         }
+    }
+
+    /// Hornet falling ill is player 1's part of the story. Somebody who runs ahead doesn't start it.
+    [HarmonyPatch(typeof(Trigger2dEvent), "TriggerEnter2D")]
+    private static class SicknessPatch {
+        private static bool Prefix(Trigger2dEvent __instance, Collider2D __0) => !Coop.Joined || __0 == null || Coop.Of(__0.transform) is not { Index: > 0 } || __instance.Fsm.GameObject is not { } o || o.name != Rules.Sickness;
     }
 
     private static Collider2D ColliderOf(object o) => o as Collider2D ?? (o as Collision2D)?.collider;

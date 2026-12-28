@@ -205,6 +205,56 @@ public static class Scripts {
         }
     }
 
+    /// Some effects remember what they were hung on, to face the way it moves, and fail on every frame once that is
+    /// gone. They let go of it, and the log says which one it was.
+    [HarmonyPatch(typeof(SetParticleScale), "OnUpdate")]
+    private static class LostBodyPatch {
+        private static void Prefix(SetParticleScale __instance) {
+            if (!__instance.hasParentBody || __instance.parentBody != null) return;
+            __instance.hasParentBody = false;
+            if (__instance.hasParent && __instance.parent == null) __instance.hasParent = false;
+            string path = __instance.name;
+            for (var t = __instance.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+            Plugin.Log.LogWarning($"Effect {path} in {GameManager.instance.sceneName} has lost what it was hung on");
+        }
+    }
+
+    /// Walls that only give way from one side ask whether a Hornet stands there. It has to be the one who strikes,
+    /// not somebody who has found another way in.
+    [HarmonyPatch(typeof(HutongGames.PlayMaker.Actions.CheckTrackTriggerCountV2), "CheckCount")]
+    private static class OneSidePatch {
+        private static void Postfix(HutongGames.PlayMaker.Actions.CheckTrackTriggerCountV2 __instance, ref bool __result) {
+            if (!__result || !Coop.Joined || __instance.track == null || !__instance.Fsm.Name.StartsWith("breakable_wall")) return;
+            var v = __instance.Fsm.Variables;
+            var by = v.FindFsmGameObject("Damage Source")?.Value ?? v.FindFsmGameObject("Colliding Object")?.Value;
+            var striker = by == null ? Coop.Current : Coop.Of(by.transform) ?? Routing.OwnerOf(by.transform) ?? Coop.Current;
+            bool anyone = false;
+            foreach (var g in __instance.track.InsideGameObjects) {
+                if (g == null || Coop.Of(g.transform) is not { } there) continue;
+                if (there == striker) return;
+                anyone = true;
+            }
+            if (anyone) __result = false;
+        }
+    }
+
+    /// The arrow and its word are drawn over the screen, seen from the game's one camera. Everybody's go where their own view has them.
+    [HarmonyPatch(typeof(PromptMarker), "UpdatePosition", new Type[0])]
+    private static class PromptPatch {
+        private static void Postfix(PromptMarker __instance) {
+            if (!Coop.Joined || __instance.followTransform == null || __instance.mainCam == null) return;
+            foreach (var s in Coop.Slots) {
+                if (!near.TryGetValue(s, out var n) || n.Current == null || n.Current.Prompt != __instance) continue;
+                var at = __instance.followTransform.position + __instance.followOffset - Views.From(s);
+                var to = __instance.hudCam.ViewportToWorldPoint(__instance.mainCam.WorldToViewportPoint(at));
+                // Two at the same thing in the same picture need one.
+                if (Coop.Slots.Exists(o => o.Index < s.Index && near.TryGetValue(o, out var m) && m.Current?.Prompt != null && m.Current.Interactable == n.Current.Interactable && (o.View - s.View).sqrMagnitude < 0.04f)) to.y += 1000f;
+                __instance.transform.position = to;
+                return;
+            }
+        }
+    }
+
     private static void Hide(Near n) {
         if (n.Current?.Prompt != null) { n.Current.Prompt.Hide(); n.Current.Prompt = null; }
         n.Current = null;

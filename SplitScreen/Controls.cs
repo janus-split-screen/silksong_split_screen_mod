@@ -44,6 +44,18 @@ public static class Controls {
         private static void Postfix() { foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null) Copy(s.Actions); }
     }
 
+    /// The others have controller buttons only. Asked for their keyboard key, as long as nothing has been touched,
+    /// a prompt on the screen would say "None".
+    [HarmonyPatch(typeof(UIButtonSkins), nameof(UIButtonSkins.GetButtonSkinFor), new[] { typeof(PlayerAction) })]
+    private static class PromptButtonPatch {
+        private static bool Prefix(UIButtonSkins __instance, PlayerAction action, ref ButtonSkin __result) {
+            if (!Coop.Joined || action == null || action.Bindings.Count == 0) return true;
+            foreach (var b in action.Bindings) if (b is not DeviceBindingSource) return true;
+            __result = __instance.GetControllerButtonSkinFor(action);
+            return false;
+        }
+    }
+
     public static void Release() { if (gm != null) gm.inputHandler.inputActions.ExcludeDevices.Clear(); }
 
     private static bool Taken(InputDevice d) => Coop.Slots.Exists(s => s.Index > 0 && s.Pad == d) || Coop.Pending?.Pad == d;

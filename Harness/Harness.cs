@@ -37,7 +37,24 @@ public class Harness : BaseUnityPlugin {
             if (type == LogType.Exception && Errors.Count < 200) Errors.Add(msg + "\n" + stack);
         };
         new Thread(Watch) { IsBackground = true }.Start();
+        StartCoroutine(Live(Path.GetDirectoryName(box.TrimEnd('/'))));
         Logger.LogInfo("harness watching " + box);
+    }
+
+    /// For tools/live_view.py: while the file live.on is beside the box, live.jpg there shows the screen.
+    private static IEnumerator Live(string dir) {
+        string on = Path.Combine(dir, "live.on"), to = Path.Combine(dir, "live.jpg"), part = to + ".tmp";
+        while (true) {
+            yield return new WaitForSecondsRealtime(0.4f);
+            if (!File.Exists(on)) continue;
+            yield return new WaitForEndOfFrame();
+            try {
+                var t = ScreenCapture.CaptureScreenshotAsTexture();
+                if (t == null) continue;
+                File.WriteAllBytes(part, ImageConversion.EncodeToJPG(t, 75)); Destroy(t);
+                if (File.Exists(to)) File.Replace(part, to, null); else File.Move(part, to);
+            } catch (Exception e) when (e is ArgumentException or IOException) { }
+        }
     }
 
     private static void Watch() {
