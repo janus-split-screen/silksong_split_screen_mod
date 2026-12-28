@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+using HutongGames.PlayMaker;
 using TeamCherry.SharedUtils;
 using UnityEngine;
 
@@ -97,8 +98,39 @@ public static class Regions {
         }
     }
 
+    // ---- updrafts ------------------------------------------------------------------------------
+
+    // One script for the whole stream: it tells whoever goes in first, and whoever it picks when somebody leaves.
+    // So the streams are watched here, for each player.
+    private static readonly HashSet<PlayMakerFSM> updrafts = new();
+    private static readonly HashSet<Slot> blown = new();
+    private static bool Updraft(Fsm f) => f?.Variables.FindFsmGameObject("Enter Region") != null && f.Variables.FindFsmFloat("Speed") != null;
+
+    [HarmonyPatch(typeof(PlayMakerFSM), "Awake")]
+    private static class UpdraftFoundPatch { private static void Postfix(PlayMakerFSM __instance) { if (Updraft(__instance.Fsm)) updrafts.Add(__instance); } }
+
+    [HarmonyPatch]
+    private static class UpdraftPatch {
+        private static IEnumerable<MethodBase> TargetMethods() => new[] { nameof(HeroController.EnterUpdraft), nameof(HeroController.ExitUpdraft) }.Select(n => (MethodBase) AccessTools.Method(typeof(HeroController), n));
+        private static bool Prefix() => !Coop.Joined || !Updraft(Routing.Running);
+    }
+
+    private static void Blow() {
+        updrafts.RemoveWhere(u => u == null);
+        blown.RemoveWhere(s => !Coop.Slots.Contains(s));
+        foreach (var s in Coop.Slots) {
+            if (s.Hero == null) continue;
+            var stream = updrafts.FirstOrDefault(u => u.isActiveAndEnabled && u.ActiveStateName is "Active" or "Enter" or "Exit" or "Wait For Enter"
+                && u.FsmVariables.FindFsmGameObject("Enter Region").Value is { } g && g != null && g.GetComponent<TrackTriggerObjects>() is { } t && Has(t, s));
+            // Only on the way in and out: what the game takes away in between, such as when hurt, stays away.
+            if (stream != null) { if (blown.Add(s) && !s.Hero.cState.inUpdraft) Routing.RunFor(s, () => s.Hero.EnterUpdraft(stream.FsmVariables.FindFsmFloat("Speed").Value)); }
+            else if (blown.Remove(s)) Routing.RunFor(s, () => s.Hero.ResetUpdraft());
+        }
+    }
+
     public static void Tick() {
-        if (!Coop.Joined) return;
+        if (!Coop.Joined) { blown.Clear(); return; }
+        Blow();
         winds.RemoveWhere(w => w == null);
         int everywhere = WindRegion._insideWindyRegions;
         foreach (var w in winds) if (w.setHeroWindy && w.wasInside) everywhere--;
