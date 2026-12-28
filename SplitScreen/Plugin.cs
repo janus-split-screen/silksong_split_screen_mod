@@ -12,7 +12,7 @@ public enum Toughness { Off, Light, Normal, Hard }
 public enum ExitRule { WaitForEverybody, FirstPlayer }
 public enum Divider { Diagonal, Straight }
 
-[BepInPlugin("splitscreen.coop", "Split Screen", "0.5.0")]
+[BepInPlugin("splitscreen.coop", "Split Screen", "0.5.1")]
 public class Plugin : BaseUnityPlugin {
     public static ManualLogSource Log;
     public static ConfigEntry<bool> KeyboardOnly, Split, DynamicZoom, CheckUpdates;
@@ -57,7 +57,8 @@ public class Plugin : BaseUnityPlugin {
 public class EarlyDriver : MonoBehaviour {
     public static EarlyDriver Instance;
     private void Awake() => Instance = this;
-    private void Update() { Launch.Tick(); Coop.Tick(); Menu.Tick(); }
+    private void Update() { Launch.Tick(); Coop.Tick(); Menu.Tick(); Particles.Tick(); Areas.Tick(); }
+    private void FixedUpdate() => Areas.Tick(); // before the physics looks who is where
 }
 
 [DefaultExecutionOrder(32000)]

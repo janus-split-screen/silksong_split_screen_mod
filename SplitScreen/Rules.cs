@@ -157,6 +157,12 @@ public static class Rules {
     }
     private static readonly HashSet<Slot> healed = new(); // the health displays have to hear who is back
 
+    /// The smoke over the last mask only starts when somebody is hurt. Who gets up with one mask has to be shown it too.
+    private static void LastMask(Slot s) {
+        foreach (var p in PlayMakerFSM.FsmList.ToArray())
+            if (p != null && p.FsmName == "Low Health FX" && (Panel.OwnerOf(p.transform) ?? Coop.Slots[0]) == s) Routing.Run(p, s, () => p.SendEvent("HERO DAMAGED"));
+    }
+
     private static List<Vector2> Trail(Slot s) { if (!trails.TryGetValue(s, out var t)) trails[s] = t = new(); return t; }
 
     [HarmonyPatch(typeof(BattleScene), "OnTriggerEnter2D")]
@@ -234,17 +240,22 @@ public static class Rules {
     /// Where to wait: on the ground below, or else on the ledge they have come from, or else in the air.
     private static void Stand(Slot s, Exit e, Vector2 p) {
         const float reach = 9f;
-        var box = (BoxCollider2D) s.Hero.col2d; // frozen it has no bounds
-        float feet = (box.size.y / 2f - box.offset.y) * Mathf.Abs(box.transform.lossyScale.y) + 0.02f;
+        float feet = Feet(s);
         int place = Coop.Slots.FindAll(o => o != s && o.State == Presence.Waiting && o.Exit.Key == e.Key).Count;
         bool right = s.Hero.transform.localScale.x < 0f;
         var hit = Physics2D.Raycast(p, Vector2.down, reach, 1 << 8);
         var floor = new Vector2(p.x, hit.point.y + feet);
         if (hit.collider != null && hit.distance > 0.05f && (e.Side != GatePosition.bottom || hit.point.y > e.Area.max.y - 0.5f) && Dry(floor)) e.Stand = floor;
-        else if (!e.Fight && s.HasSafe && Vector2.Distance(s.Safe, p) < reach) e.Stand = s.Safe;
+        else if (!e.Fight && s.HasSafe && Trail(s).FindLastIndex(t => Vector2.Distance(t, p) < reach && Floored(s, t)) is >= 0 and var k) e.Stand = Trail(s)[k];
         else { e.Floats = true; e.Stand = p + Vector2.right * ((right ? -1.6f : 1.6f) * place); return; }
         if (place > 0) e.Stand = Beside(e.Stand, right, place);
     }
+    private static float Feet(Slot s) {
+        var box = (BoxCollider2D) s.Hero.col2d; // frozen it has no bounds
+        return (box.size.y / 2f - box.offset.y) * Mathf.Abs(box.transform.lossyScale.y) + 0.02f;
+    }
+    /// A place that was safe once may have opened since, like a hatch in the floor.
+    private static bool Floored(Slot s, Vector2 at) => Physics2D.Raycast(at, Vector2.down, Feet(s) + 0.3f, 1 << 8).collider != null && Dry(at);
     private static bool Dry(Vector2 p) {
         foreach (var c in Physics2D.OverlapCircleAll(p, 0.6f))
             if (c.GetComponentInParent<SurfaceWaterRegion>() != null || c.GetComponent<DamageHero>() is { hazardType: not HazardType.ENEMY and not HazardType.NON_HAZARD }) return false;
@@ -265,7 +276,11 @@ public static class Rules {
 
     private static void GoBack(Slot s) {
         var t = Trail(s); var at = s.HasSafe ? s.Safe : (Vector2) s.Hero.transform.position;
-        for (int i = t.Count - 1; i >= 0; i--) if (Away(t[i], s.Exit)) { at = t[i]; break; }
+        int k = t.FindLastIndex(p => Away(p, s.Exit) && Floored(s, p));
+        if (k < 0) k = t.FindLastIndex(p => Floored(s, p));
+        if (k >= 0) at = t[k];
+        else if (Coop.Slots.Find(o => o != s && o.HasSafe && Floored(o, o.Safe)) is { } mate) at = mate.Safe;
+        else Coop.As(s, () => at = PlayerData.instance.hazardRespawnLocation);
         Appear(s, at);
     }
     private static bool Away(Vector2 p, Exit e) => Mathf.Sqrt(e.Area.SqrDistance(new Vector3(p.x, p.y, e.Area.center.z))) > 3f;
@@ -669,8 +684,9 @@ public static class Rules {
 
     private static bool Settled(Slot lead) {
         var h = lead.Hero;
+        // Sprinting takes control away like a scene does. Who runs on into a room isn't to drag the others along for as long as they like.
         return Coop.Playing && !Ill && lead.State == Presence.Active && h != null && h.isHeroInPosition && !h.cState.transitioning && !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning
-            && h.renderer.enabled && (!h.controlReqlinquished && h.acceptingInput || PlayerData.instance.atBench);
+            && h.renderer.enabled && (!h.controlReqlinquished && h.acceptingInput || PlayerData.instance.atBench || (h.cState.isSprinting || h.cState.isBackSprinting) && h.cState.onGround);
     }
 
     public static void Tick() {
@@ -678,6 +694,7 @@ public static class Rules {
         if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; foreach (var s in Coop.Slots) s.HasSafe = false; }
         if (healed.Count > 0 && lead.Hero != null && Coop.Playing) {
             foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s)) Coop.As(s, () => { int was = Routing.Sender; Routing.Sender = s.Index; try { EventRegister.SendEvent(EventRegisterEvents.HeroHealed); } finally { Routing.Sender = was; } });
+            foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s) && s.Health == 1) LastMask(s);
             healed.Clear();
         }
         Jump();

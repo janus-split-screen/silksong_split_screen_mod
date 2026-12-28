@@ -29,7 +29,9 @@ public static class Routing {
         public bool Lead;  // about player 1 whoever is closer
         public bool? Stage; // does things to a Hornet, like laying them down or waking them up
         public Slot Pin;    // whose scene it is playing
+        public Slot Only;   // a copy that is for one player alone
         public Slot Prey; public float Bitten; // whom it is biting, and since when
+        public Slot Wounded; // whom it has left reeling, to be released by a later blow
     }
 
     private static readonly ConditionalWeakTable<Fsm, Binding> bindings = new();
@@ -70,6 +72,8 @@ public static class Routing {
         bindings.Add(f, b);
         return b;
     }
+
+    public static void Only(Fsm f, Slot s) { if (Get(f) is { } b) b.Only = s; }
 
     /// Who has let this loose, or null.
     public static Slot OwnerOf(Transform t) {
@@ -208,6 +212,7 @@ public static class Routing {
     private static readonly List<Binding> pins = new();
 
     /// Traps and bosses that chew on somebody: until they let go it is the same one, no matter who comes closer.
+    private static bool Reeling(Slot s) => s.Alive && FSMUtility.LocateFSM(s.Hero.gameObject, Roars)?.ActiveStateName is { } n && n.StartsWith("Wound");
     private static bool Bites(Binding b) => b.Prey != null && Coop.Slots.Contains(b.Prey) && (Held(b.Prey) || b.Prey.Alive && Time.time < b.Bitten + 0.3f);
     [HarmonyPatch]
     private static class ChewPatch {
@@ -226,14 +231,28 @@ public static class Routing {
         }
     }
 
+    /// Whoever's needle, spell or tool this is.
+    public static Slot Striker(HitInstance hit) {
+        if (hit.Source == null) return null;
+        if (Coop.Of(hit.Source.transform) is { } s) return s;
+        return OwnerOf(hit.Source.transform);
+    }
+
+    /// Silk pods remember who was there when they grew. The silk is for whoever cuts them.
+    [HarmonyPatch(typeof(SilkcatcherPlant), nameof(SilkcatcherPlant.Hit))]
+    private static class PodPatch {
+        private static void Prefix(SilkcatcherPlant __instance, HitInstance damageInstance) {
+            if (Coop.Joined && Striker(damageInstance) is { Hero: not null } s) __instance.heroController = s.Hero;
+        }
+    }
+
     private static Slot striker;
     [HarmonyPatch(typeof(HealthManager), nameof(HealthManager.Hit))]
     private static class StrikePatch {
         private static void Prefix(HitInstance hitInstance, out Slot __state) {
             __state = striker; striker = null;
             if (!Coop.Joined || hitInstance.Source == null) return;
-            striker = Coop.Of(hitInstance.Source.transform);
-            for (var t = hitInstance.Source.transform; striker == null && owned.Count > 0 && t != null; t = t.parent) if (owned.TryGetValue(t.gameObject, out var o)) striker = o;
+            striker = Striker(hitInstance);
         }
         private static void Finalizer(Slot __state) => striker = __state;
     }
@@ -292,6 +311,9 @@ public static class Routing {
                 if (Opener is { } op) return op;
                 return b.Slot is { Alive: true } && Coop.Slots.Contains(b.Slot) ? b.Slot : Coop.Slots[0];
         }
+        if (b.Only != null && Coop.Slots.Contains(b.Only)) return b.Only;
+        // Nobody else gets the blow that ends a flurry: the one it caught would stay wounded for good.
+        if (b.Wounded != null) { if (Coop.Slots.Contains(b.Wounded) && Reeling(b.Wounded)) return b.Wounded; b.Wounded = null; }
         if (Bites(b)) return b.Prey;
         b.Prey = null;
         // Somebody can sit down on a bench while another one is held by a scene that has told the bench about it.
@@ -345,6 +367,8 @@ public static class Routing {
             var of = Vital(b.At) ? Panel.OwnerOf(b.At) ?? Coop.Slots[0] : Running != null && bindings.TryGetValue(Running, out var maker) ? maker.Owner : null;
             if (of != null) { b.Kind = Kind.Vitals; b.Owner = of; }
         }
+        // What one Hornet has run into isn't news to another one's copy.
+        if (e != null && Sender >= 0 && b.Only != null && Coop.Slots.Contains(b.Only) && b.Only.Index != Sender) return false;
         if (e != null && Sender >= 0) {
             // What happens to one Hornet is announced to the whole scene. It isn't news to the others.
             if (b.Kind == Kind.Hero && b.Slot.Index != Sender) return false;
@@ -354,6 +378,8 @@ public static class Routing {
         else if (e != null && b.Kind == Kind.Hero && b.Slot.Index != Coop.Cur && e.Name == "FSM CANCEL" && Coop.Playing) return false;
         // The display itself adds the mask to the save data, so only one may.
         else if (e != null && b.Kind == Kind.Vitals && e.Name is "ADD BLUE HEALTH" or "ADD QUEUED BLUE HEALTH" or "ADD PURPLE HEALTH" && b.Owner.Index != Coop.Cur) return false;
+        // Some grab by telling a Hornet that they are wounded, and never take hold of them themselves.
+        if (e != null && e.Name == "WOUND START" && b.Kind == Kind.Hero && Running != null && bindings.TryGetValue(Running, out var grabber) && grabber.Kind == Kind.World) { grabber.Prey = grabber.Wounded = b.Slot; grabber.Bitten = Time.time; }
         if (Running != null || e != null && Sender >= 0 || b.Pin != null) Pin(f, b, e);
         var s = b.Lead ? Coop.Slots[0] : Choose(f, b);
         if (e != null && Sender >= 0 && e.Name == Bite && b.Kind == Kind.World) { s = Coop.Slots[Sender]; b.Prey = s; b.Bitten = Time.time; prey.Add(b); }
@@ -622,6 +648,7 @@ public static class Routing {
             var b = Get(__instance);
             if (b == null) return true;
             if (b.Kind == Kind.Hero) return Enter(__instance, null, out __state); // landing ends a sprint
+            if (b.Only != null && ColliderOf(__0) is { } c && Coop.Of(c.transform) is { } other && other != b.Only) return false;
             return Touch(__instance.FsmComponent, ColliderOf(__0), __originalMethod.Name == "OnTriggerEnter2D", __originalMethod.Name == "OnTriggerExit2D", out __state);
         }
         private static void Finalizer(Scope __state) => Back(__state);
