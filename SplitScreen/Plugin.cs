@@ -47,6 +47,9 @@ public class Plugin : BaseUnityPlugin {
         var go = new GameObject("SplitScreen") { hideFlags = HideFlags.HideAndDontSave };
         DontDestroyOnLoad(go);
         go.AddComponent<EarlyDriver>(); go.AddComponent<LateDriver>(); go.AddComponent<Hud>();
+#if DEBUG
+        go.AddComponent<DebugMenu>();
+#endif
         if (CheckUpdates.Value) EarlyDriver.Instance.StartCoroutine(Update.Check(Info.Metadata.Version));
         new Harmony("splitscreen.coop").PatchAll(typeof(Plugin).Assembly);
         Log.LogInfo("Split Screen loaded");

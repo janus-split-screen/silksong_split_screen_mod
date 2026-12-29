@@ -4,7 +4,8 @@
 set -eu
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); . "$HERE/env.sh"
 cd "$HERE/.."
-"$HERE/build.sh" SplitScreen
+CONFIG=Release "$HERE/build.sh" SplitScreen
+! grep -q DebugMenu SplitScreen/bin/SplitScreen.dll || { echo "This is a debug build."; exit 1; }
 rm -rf -- dist; T=dist/silksong-split-screen; mkdir -p "$T"
 cp installer/* SplitScreen/bin/SplitScreen.dll README.md "$T/"
 cp SplitScreen/bin/SplitScreen.dll dist/
