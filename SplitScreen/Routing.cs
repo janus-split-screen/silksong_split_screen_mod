@@ -547,6 +547,14 @@ public static class Routing {
         private static readonly HashSet<int> personal = new() { EventRegisterEvents.FsmCancel, EventRegisterEvents.HeroSurfaceEnter, EventRegisterEvents.HeroSurfaceExit, EventRegisterEvents.HeroHazardDeath, EventRegisterEvents.HeroHazardWaterDeath, EventRegisterEvents.HeroDamaged, EventRegisterEvents.HeroDamagedExtra, EventRegisterEvents.AddBlueHealth, EventRegisterEvents.AddQueuedBlueHealth };
     }
 
+    /// There is one quick map on the screen. It stays open until the last one who is looking at it puts it away.
+    [HarmonyPatch(typeof(EventRegister), nameof(EventRegister.SendEvent), typeof(int), typeof(GameObject))]
+    private static class MapPatch {
+        private static readonly int open = "OPEN QUICK MAP".GetHashCode(), close = "CLOSE QUICK MAP".GetHashCode();
+        private static bool Prefix(int eventNameHash) => eventNameHash != open && eventNameHash != close || !Coop.Joined || !Coop.Playing || Sender < 0 || !Coop.Slots.Exists(s => s.Index != Sender && Reads(s));
+        private static bool Reads(Slot s) => s.Alive && FSMUtility.LocateFSM(s.Hero.gameObject, "Map Control")?.ActiveStateName is "Open Map" or "Map Idle" or "Walk Left" or "Walk Right" or "Turn L?" or "Turn R?";
+    }
+
     /// Hornets tell "the" HUD that they have been healed. Opening and closing is copied by Panel.
     [HarmonyPatch(typeof(Fsm), nameof(Fsm.BroadcastEventToGameObject), typeof(GameObject), typeof(FsmEvent), typeof(FsmEventData), typeof(bool), typeof(bool))]
     private static class HudPatch {

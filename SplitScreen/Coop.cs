@@ -233,6 +233,8 @@ public static class Coop {
         As(s, s.Hero.SceneInit);
         Rules.Hide(s);
         Plugin.Log.LogInfo($"Player {s.Id + 1} joined on {s.Pad?.Name ?? "no controller"}");
+        // One controller that is there twice would move two players.
+        Plugin.Log.LogInfo("Controllers: " + string.Join(", ", Controls.InOrder().ConvertAll(d => $"{d.Name} ({d.DeviceStyle}, {d.GetType().Name})")));
     }
 
     /// Called from HeroController.Awake of a Hornet that is being loaded: from here on it is the current one.
