@@ -9,10 +9,10 @@ namespace SplitScreen;
 /// changes about them, and they keep pressing buttons. Freeing somebody during a scene would break it, so whatever might
 /// be a reason for waiting counts as one.
 public static class SafetyNet {
-    private const float Patience = 25f, Unseen = 10f; // seconds
+    private const float Patience = 25f, Unseen = 10f, Fall = 15f; // seconds
     private const int Tries = 3; // presses, so that nobody who only watches is disturbed
 
-    private class Watch { public float Held, Hidden, Next; public int Pressed; public string Look; }
+    private class Watch { public float Held, Hidden, Sunk, Next; public int Pressed; public string Look; }
     private static readonly ConditionalWeakTable<Slot, Watch> watches = new();
     private static float entered;
     public static int Freed; // for tests
@@ -22,6 +22,18 @@ public static class SafetyNet {
     public static void Tick(Slot s) {
         var w = watches.GetOrCreateValue(s);
         var h = s.Hero; var actions = s.Index == 0 ? GameManager.UnsafeInstance.inputHandler.inputActions : s.Actions;
+        // A fall into spikes is over in seconds. One that a change of room cut short never ends: they can't be hurt, and nobody
+        // else gets to follow them into a room.
+        var c = h.cState;
+        w.Sunk = s.State == Presence.Active && !c.dead && (c.hazardDeath || c.hazardRespawning) && Coop.Playing ? w.Sunk + Time.deltaTime : 0f;
+        if (w.Sunk >= Fall) {
+            w.Sunk = 0f;
+            c.hazardDeath = c.hazardRespawning = false; h.doingHazardRespawn = false;
+            h.gameObject.layer = 9; h.heroBox.HeroBoxNormal();
+            Free(s, Fall);
+            h.SetState(GlobalEnums.ActorStates.idle);
+            return;
+        }
         if (Excused(s)) { w.Held = w.Hidden = 0f; w.Pressed = 0; return; }
         bool stuck = h.controlReqlinquished || !h.acceptingInput, unseen = !h.renderer.enabled || h.renderer.forceRenderingOff;
         // Somebody who can walk about and isn't seen has no reason to be.
