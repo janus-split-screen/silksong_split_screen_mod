@@ -643,28 +643,30 @@ public static class Rules {
     }
 
     /// Somebody has walked into a place where a fight starts. False: not yet, somebody is missing.
-    public static bool EnterArena(Slot s, GameObject arena, bool body) {
+    public static bool EnterArena(Slot s, GameObject arena, bool body, GameObject machine = null) {
         if (Plugin.Arenas.Value != ArenaRule.WaitForEverybody || gm.GameState != GameState.PLAYING) return true;
         if (s.State != Presence.Active) return false;
-        if (let.TryGetValue(arena, out var until) && Time.time < until) return true;
+        if (machine == null) machine = arena;
+        if (let.TryGetValue(machine, out var since) && (Time.time < since + 10f || gates >= since)) return true;
         var c = arena.GetComponent<Collider2D>();
         var area = c != null ? c.bounds : new Bounds(s.Hero.transform.position, Vector3.one);
         if (Coop.Slots.Exists(o => o != s && Living(o) && !Arrived(o, area))) {
-            if (body) Park(s, new Exit { Key = "fight", Fight = true, Arena = arena, Area = area, Side = GatePosition.door });
+            if (body) Park(s, new Exit { Key = "fight", Fight = true, Arena = machine, Area = area, Side = GatePosition.door });
             return false;
         }
-        Gather(arena, area, s);
+        Gather(machine, area, s);
         return true;
     }
 
-    // Some look twice, like the chapel whose hatch has to shut first: whoever has been let in isn't asked again.
+    // Some look twice, like the chapel whose hatch has to shut first, or the Father of the Flame, who shuts the gates and
+    // begins further in: whoever has been let in isn't asked again.
     private static readonly Dictionary<GameObject, float> let = new();
     private static Bounds ring; // where the last fight begins
 
     /// Everybody is there. Who came up through a hatch may have waited below it, and has to be let in as well.
     private static void Gather(GameObject arena, Bounds area, Slot by) {
         gathered = Time.time; ring = area;
-        if (arena != null) let[arena] = Time.time + 10f;
+        if (arena != null) let[arena] = Time.time;
         foreach (var o in Coop.Slots) {
             if (o.State != Presence.Waiting) continue;
             bool inside = Within(area, o);

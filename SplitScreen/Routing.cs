@@ -725,7 +725,7 @@ public static class Routing {
             if (!Coop.Joined || __0 == null || __instance.gameObject.OwnerOption == OwnerDefaultOption.UseOwner || Coop.Of(__0.transform) is not { } who || !Arena(__instance.Fsm)) return true;
             if (!__originalMethod.Name.Contains((int) __instance.trigger == (int) PlayMakerUnity2d.Trigger2DType.OnTriggerEnter2D ? "Enter" : (int) __instance.trigger == (int) PlayMakerUnity2d.Trigger2DType.OnTriggerStay2D ? "Stay" : "none")) return true;
             if (__instance.collideTag is { IsNone: false, Value: { Length: > 0 } tag } && tag != "Untagged" && !__0.CompareTag(tag) || __instance.gameObject.GameObject.Value is not { } place || place == null) return true;
-            return Rules.EnterArena(who, place, who.Hero.transform == __0.transform);
+            return Rules.EnterArena(who, place, who.Hero.transform == __0.transform, __instance.Fsm.GameObject);
         }
     }
 
