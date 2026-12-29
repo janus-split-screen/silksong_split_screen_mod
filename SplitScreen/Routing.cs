@@ -325,6 +325,17 @@ public static class Routing {
     }
     public static bool Pinned(Slot s) => pins.Exists(b => b.Pin == s) && Held(s);
 
+    /// The machines that are busy with them.
+    public static IEnumerable<Fsm> Holders(Slot s) {
+        if (s.Talker is Fsm g && g.GameObject != null) yield return g;
+        foreach (var p in PlayMakerFSM.FsmList) if (p != null && p.Fsm != s.Talker && bindings.TryGetValue(p.Fsm, out var b) && b.Pin == s) yield return p.Fsm;
+    }
+    /// Nothing holds them any more.
+    public static void Release(Slot s) {
+        foreach (var b in pins.Where(b => b.Pin == s).ToList()) { b.Pin = null; pins.Remove(b); }
+        s.Talker = null; grips.Remove(s); s.Lost = 0f;
+    }
+
     /// What held a Hornet is gone and nothing else is busy with them: nobody would ever let them go.
     public static bool Abandoned(Slot s) {
         if (!Held(s)) return false;

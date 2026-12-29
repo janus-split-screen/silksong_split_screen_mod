@@ -74,7 +74,7 @@ public static class Rules {
     private static PlayMakerFSM sickness; private static float look;
 
     // Not whether they have control: falling on spikes gives it back for a while.
-    private static bool Ill => sickness != null && sickness.isActiveAndEnabled && ill.Contains(sickness.ActiveStateName);
+    internal static bool Ill => sickness != null && sickness.isActiveAndEnabled && ill.Contains(sickness.ActiveStateName);
 
     /// The others are ill with them: they walk along, and step out again when player 1 is well.
     private static void Unwell(Slot lead) {
@@ -770,7 +770,7 @@ public static class Rules {
 
     public static void Tick() {
         var lead = Coop.Slots[0];
-        if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; foreach (var s in Coop.Slots) s.HasSafe = false; }
+        if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; SafetyNet.NewRoom(); foreach (var s in Coop.Slots) s.HasSafe = false; }
         Jump();
         WatchArena();
         Unwell(lead);
@@ -797,6 +797,7 @@ public static class Rules {
                         else if (by != null && Settled(s)) { PutDown(s, by); break; }
                     }
                     if (Coop.Playing) Routing.Loosen(s);
+                    SafetyNet.Tick(s);
                     s.Stuck = Coop.Playing && Routing.Abandoned(s) ? s.Stuck + Time.deltaTime : 0f;
                     if (s.Stuck > 3f) {
                         s.Stuck = 0f;
