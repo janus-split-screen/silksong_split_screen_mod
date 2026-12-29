@@ -8,7 +8,9 @@ using UnityEngine;
 namespace SplitScreen;
 
 /// A way out of the room that somebody is waiting at.
-public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public Vector2 Stand; public bool Floats, There; }
+public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public Vector2 Stand; public bool Floats, There;
+    /// Set once they have changed their mind: they are on the way back from From to Home.
+    public Vector2? Home; public Vector2 From; public float Way; }
 
 /// What happens when players die, reach exits, or run into something scripted.
 public static class Rules {
@@ -218,7 +220,7 @@ public static class Rules {
 
     /// Somebody isn't at this exit (yet). Everybody has to want the same one.
     private static bool Apart(Slot s, string key) => Coop.Joined && Plugin.Exits.Value == ExitRule.WaitForEverybody
-        && Coop.Slots.Exists(o => o != s && Living(o) && (o.State != Presence.Waiting || o.Exit.Key != key));
+        && Coop.Slots.Exists(o => o != s && Living(o) && (o.State != Presence.Waiting || o.Exit.Key != key || o.Exit.Home != null));
 
     private static void Park(Slot s, Exit e) {
         Freeze(s);
@@ -231,23 +233,24 @@ public static class Rules {
             case GatePosition.top: p.y = b.min.y - 2f; break;
             case GatePosition.bottom: p.y = b.max.y + 2f; break;
         }
-        Stand(s, e, p);
-        h.transform.position = p;
+        Stand(s, e, p); // they glide there from where they are
         h.renderer.enabled = true;
         Coop.As(s, () => h.animCtrl.StopControl());
         Pose(s, "Fall");
         Settle(s);
     }
 
-    /// Where to wait: on the ground below, or else on the ledge they have come from, or else in the air.
+    /// Where to wait. At a way up or down: in the air, always. Elsewhere on the ground below, or else on the ledge they
+    /// have come from, or else in the air.
     private static void Stand(Slot s, Exit e, Vector2 p) {
         const float reach = 9f;
         float feet = Feet(s);
         int place = Coop.Slots.FindAll(o => o != s && o.State == Presence.Waiting && o.Exit.Key == e.Key).Count;
         bool right = s.Hero.transform.localScale.x < 0f;
+        if (e.Side is GatePosition.top or GatePosition.bottom) { e.Floats = true; e.Stand = p + Vector2.right * ((right ? -1.6f : 1.6f) * place); return; }
         var hit = Physics2D.Raycast(p, Vector2.down, reach, 1 << 8);
         var floor = new Vector2(p.x, hit.point.y + feet);
-        if (hit.collider != null && hit.distance > 0.05f && (e.Side != GatePosition.bottom || hit.point.y > e.Area.max.y - 0.5f) && Dry(floor)) e.Stand = floor;
+        if (hit.collider != null && hit.distance > 0.05f && Dry(floor)) e.Stand = floor;
         else if (!e.Fight && s.HasSafe && Trail(s).FindLastIndex(t => Vector2.Distance(t, p) < reach && Floored(s, t)) is >= 0 and var k) e.Stand = Trail(s)[k];
         else { e.Floats = true; e.Stand = p + Vector2.right * ((right ? -1.6f : 1.6f) * place); return; }
         if (place > 0) e.Stand = Beside(e.Stand, right, place);
@@ -269,16 +272,23 @@ public static class Rules {
     /// They drop to where they wait, and stand or drift there.
     private static void Settle(Slot s) {
         var e = s.Exit; var t = s.Hero.transform; var p = (Vector2) t.position;
-        if (!e.There) {
+        if (e.Home is { } home) {
+            // In an arc, so that they come down onto a ledge and don't cut through its side.
+            e.Way = Mathf.MoveTowards(e.Way, 1f, Time.deltaTime / Mathf.Clamp(Vector2.Distance(e.From, home) / 18f, 0.2f, 1.2f));
+            float u = Mathf.SmoothStep(0f, 1f, e.Way), lift = Mathf.Abs(home.x - e.From.x) > 0.5f ? 1.5f : 0f;
+            var over = new Vector2((e.From.x + home.x) / 2f, Mathf.Max(e.From.y, home.y) + lift);
+            p = lift > 0f ? Vector2.Lerp(Vector2.Lerp(e.From, over, u), Vector2.Lerp(over, home, u), u) : Vector2.Lerp(e.From, home, u);
+        } else if (!e.There) {
             p = Vector2.MoveTowards(p, e.Stand, 22f * Time.deltaTime);
             if (Vector2.Distance(p, e.Stand) < 0.01f) { e.There = true; s.Timer = Mathf.Max(s.Timer, 0.01f); Pose(s, e.Floats ? "Umbrella Float" : "Idle"); }
         } else if (e.Floats) p = e.Stand + Vector2.up * (0.18f * Mathf.Sin(s.Timer * 2.2f));
         t.position = new Vector3(p.x, p.y, t.position.z);
+        if (e.Home is { } end && e.Way >= 1f) Appear(s, end);
     }
 
     /// Back from where they wait: they stay there if they stand on the ground, and otherwise go to where they stood last.
     private static void GoBack(Slot s) {
-        var t = Trail(s); var e = s.Exit; var at = s.HasSafe ? s.Safe : (Vector2) s.Hero.transform.position;
+        var t = Trail(s); var e = s.Exit; if (e.Home != null) return; var at = s.HasSafe ? s.Safe : (Vector2) s.Hero.transform.position;
         int k = t.FindLastIndex(p => Away(p, e) && Floored(s, p));
         if (k < 0) k = t.FindLastIndex(p => Floored(s, p));
         if (!e.Fight && !e.Floats && Floored(s, e.Stand)) at = e.Stand;
@@ -286,13 +296,20 @@ public static class Rules {
         else if (s.HasSafe && Floored(s, s.Safe)) { } // they have only just come in, or back
         else if (Coop.Slots.Find(o => o != s && o.HasSafe && Floored(o, o.Safe)) is { } mate) at = mate.Safe;
         else Coop.As(s, () => at = PlayerData.instance.hazardRespawnLocation);
-        Appear(s, at);
+        if (e.Side == GatePosition.top) {
+            Vector2 here = s.Hero.transform.position;
+            var below = Physics2D.Raycast(here, Vector2.down, 14f, 1 << 8);
+            var floor = new Vector2(here.x, below.point.y + Feet(s));
+            if (below.collider != null && below.distance > 0.05f && Dry(floor)) at = floor;
+        }
+        e.From = s.Hero.transform.position; e.Home = at; e.Way = 0f;
+        Pose(s, e.Floats ? "Umbrella Float" : "Fall");
     }
     private static bool Away(Vector2 p, Exit e) => Mathf.Sqrt(e.Area.SqrDistance(new Vector3(p.x, p.y, e.Area.center.z))) > 3f;
 
     /// After somebody has left the game the rest may be complete at an exit: let the first go through again.
     public static void CheckExits() {
-        var w = Coop.Slots.Find(s => s.State == Presence.Waiting && !s.Exit.Fight);
+        var w = Coop.Slots.Find(s => s.State == Presence.Waiting && !s.Exit.Fight && s.Exit.Home == null);
         if (w != null && !Apart(w, w.Exit.Key)) GoBack(w);
     }
 
@@ -550,7 +567,7 @@ public static class Rules {
     // ---- fights behind locked doors ----------------------------------------------------------
 
     private static float gathered = -99f;
-    private static bool Arrived(Slot o, Bounds area) => o.State == Presence.Waiting && o.Exit.Fight || o.State == Presence.Active && (Within(area, o) || Fenced(o, area.center.y));
+    private static bool Arrived(Slot o, Bounds area) => o.State == Presence.Waiting && o.Exit.Fight && o.Exit.Home == null || o.State == Presence.Active && (Within(area, o) || Fenced(o, area.center.y));
     private static bool Within(Bounds b, Slot s) { var p = s.Hero.transform.position; return p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y; }
 
     /// Between the doors that are going to close.

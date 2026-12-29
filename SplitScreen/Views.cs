@@ -227,7 +227,9 @@ public static class Views {
     private static Vector2 Fit(Vector2 at) {
         if (Zoom.Now <= 1.001f) return at;
         var cc = GameCameras.instance.cameraController;
-        return new Vector2(Axis(at.x, 14.6f, cc.xLimit.End, HX), Axis(at.y, 8.3f, cc.yLimit.End, HY));
+        // The open sea is only drawn about as far down as the game's own camera sees: no lower than that.
+        float lowest = sea != null ? Mathf.Max(8.3f, game.y - holder.position.y) : 8.3f;
+        return new Vector2(Axis(at.x, 14.6f, cc.xLimit.End, HX), Axis(at.y, lowest, Mathf.Max(lowest, cc.yLimit.End), HY));
     }
     private static float Axis(float at, float min, float max, float half) {
         float extra = half * (Zoom.Now - 1f);
@@ -488,7 +490,9 @@ public static class Views {
         if (main == null || Coop.Slots[0].Hero == null) return;
         HX = HY * main.aspect;
         if (!moved) game = main.transform.position;
+        LookForFollowers();
         Solve();
+        Widen(Zoom.Now);
         Look.Tint();
         Lights(); Secrets();
         Ours = true;
@@ -537,11 +541,23 @@ public static class Views {
 
     private static FollowCamera[] followers;
     private static float looked;
+    private static Transform sea; private static float seaWidth;
+
+    private static void LookForFollowers() {
+        if (followers != null && Time.unscaledTime - looked <= 1f && Time.unscaledTime >= looked) return;
+        looked = Time.unscaledTime; followers = UnityEngine.Object.FindObjectsByType<FollowCamera>(FindObjectsSortMode.None);
+        var found = Array.Find(followers, f => f.name == "ocean waves");
+        var now = found != null ? found.transform : null;
+        if (now != sea) { sea = now; if (sea != null) seaWidth = sea.localScale.x; }
+    }
+
+    /// The waves are only about as wide as the normal picture: they grow with it.
+    private static void Widen(float zoom) { if (sea != null) { var s = sea.localScale; s.x = seaWidth * zoom; sea.localScale = s; } }
 
     /// Some things go wherever the camera goes, like the open sea, which is only about as wide as the screen. They come
     /// along for everybody's picture.
     private static void Followers() {
-        if (followers == null || Time.unscaledTime - looked > 1f || Time.unscaledTime < looked) { looked = Time.unscaledTime; followers = UnityEngine.Object.FindObjectsByType<FollowCamera>(FindObjectsSortMode.None); }
+        LookForFollowers();
         foreach (var f in followers) if (f != null && f.isActiveAndEnabled && f.gc != null) f.UpdatePosition();
     }
 
@@ -672,6 +688,7 @@ public static class Views {
     private static void Release() {
         if (!Ours) return;
         Blackout(1f);
+        Widen(1f);
         Uncover();
         Overlays.Release();
         Ours = Visible = false;
