@@ -35,6 +35,7 @@ public static class Rules {
     }
 
     private static void Freeze(Slot s) {
+        Routing.Drop(s);
         Coop.As(s, () => {
             var h = s.Hero;
             Cancel(h, s.Index);
@@ -342,7 +343,7 @@ public static class Rules {
             bool wiped = __instance.RespawningHero;
             // The others take the fallen along.
             foreach (var s in Coop.Slots) {
-                bool body = !wiped && s != by && Helpable && (s.State == Presence.Dead || s.Fallen);
+                bool body = !wiped && (s != by || s.Fallen && !__instance.IsGameplayScene()) && Helpable && (s.State == Presence.Dead || s.Fallen);
                 s.Rest = body && s.State == Presence.Dead ? s.Timer : body ? s.Rest : 0f;
                 s.Fallen = s.Brought = body; s.Back = body ? 0f : s.Back; s.Rest2 = 0f;
             }
@@ -357,6 +358,7 @@ public static class Rules {
                     Coop.As(lead, () => { if (right) lead.Hero.FaceRight(); else lead.Hero.FaceLeft(); });
                 }
             }
+            if (!wiped && lead.Hero != null) lead.Hero.renderer.forceRenderingOff = lead.Fallen;
             foreach (var s in Coop.Slots) {
                 if (s == lead) continue;
                 if (wiped) Coop.As(s, () => { PlayerData.instance.health = 0; PlayerData.instance.silk = 0; s.Back = 1f; });
@@ -374,7 +376,9 @@ public static class Rules {
 
     // ---- death ---------------------------------------------------------------------------
 
-    public static bool DiesAlone(Slot s) => Plugin.Death.Value != DeathRule.Restart && Coop.Slots.Exists(o => o != s && Living(o) && o.Hero != null && !o.Hero.cState.dead);
+    public static bool DiesAlone(Slot s) => Plugin.Death.Value != DeathRule.Restart && Coop.Slots.Exists(o => o != s && (Living(o) || Coming(o)) && o.Hero != null && !o.Hero.cState.dead);
+    /// Well, and only not in the room yet.
+    private static bool Coming(Slot s) => s.State == Presence.Following && !s.Fallen && s.Health > 0;
 
     public static IEnumerator DieAlone(Slot s) {
         var h = s.Hero;
@@ -386,6 +390,15 @@ public static class Rules {
         h.takeHitDoubleEffectPrefab.Spawn(h.transform.position);
         LieDown(s);
         Plugin.Log.LogInfo("Player " + (s.Id + 1) + " died");
+        // The room doesn't begin anew: what waits for that has to hear that it can go on.
+        yield return new WaitForSeconds(0.65f);
+        Reload(); Routing.Sated();
+    }
+
+    /// The game announces it when Hornet comes back from spikes and the like. Grinders, gates and flies wait for it.
+    private static void Reload() {
+        int was = Routing.Sender; Routing.Sender = -1;
+        try { PlayMakerFSM.BroadcastEvent("HAZARD RELOAD"); EventRegister.SendEvent(EventRegisterEvents.HazardReload); } finally { Routing.Sender = was; }
     }
 
     /// Holding Up means helping then, and not sitting down.
@@ -463,7 +476,10 @@ public static class Rules {
 
     /// Spikes and acid: back to safe ground, while the others play on.
     public static IEnumerator HazardAlone(Slot s) {
-        yield return new WaitForSeconds(0.7f);
+        yield return new WaitForSeconds(0.35f);
+        { int was = Routing.Sender; Routing.Sender = -1; try { EventRegister.SendEvent(EventRegisterEvents.HazardFade); } finally { Routing.Sender = was; } }
+        yield return new WaitForSeconds(0.35f);
+        Reload();
         if (s.State != Presence.Active) yield break;
         // The old place may be gone, or no longer safe: then back to somebody who stands well.
         s.Sinks = Time.time - s.SankAt < 5f ? s.Sinks + 1 : 0; s.SankAt = Time.time;
@@ -616,16 +632,16 @@ public static class Rules {
     }
 
     /// Gates shut for a fight: nobody stays outside.
-    public static void GatesClose() {
+    public static void GatesClose(Slot climber = null) {
         if (Time.time - gates < 2f) return;
         gates = Time.time;
-        var by = Fighter();
+        var by = climber ?? Fighter();
         if (!by.Alive) return;
         Wake();
         float level = by.Hero.transform.position.y;
-        bool walled = Fenced(by, level);
+        bool walled = climber == null && Fenced(by, level); // the floors of a tower that shut below them
         foreach (var s in Coop.Slots) {
-            if (s == by || s.Hero == null || Fenced(s, level) || !walled && Vector2.Distance(s.Hero.transform.position, by.Hero.transform.position) < 10f && s.State != Presence.Waiting) continue;
+            if (s == by || s.Hero == null || climber == null && Fenced(s, level) || climber != null && s.Hero.transform.position.y > level - 1.5f || climber == null && !walled && Vector2.Distance(s.Hero.transform.position, by.Hero.transform.position) < 10f && s.State != Presence.Waiting) continue;
             Vector2 to = by.HasSafe && Vector2.Distance(by.Safe, by.Hero.transform.position) < 8f && (!walled || Fenced(by, level)) ? by.Safe : by.Hero.transform.position;
             if (s.State == Presence.Dead) { if (Helpable) { s.Hero.transform.position = new Vector3(to.x, to.y, s.Hero.transform.position.z); s.Safe = to; } }
             else if (Living(s) && Time.time - gathered > 10f) { Appear(s, to); Views.StartAt(s, by); }
@@ -672,7 +688,9 @@ public static class Rules {
     private static (Slot Who, Slot To)? jump; // until the game goes on
 
     /// For somebody who is stuck or left behind. It doesn't bring anybody back to life.
-    public static bool CanTeleport(Slot who, Slot to) => who != to && to.Alive && who.Hero != null && Living(who);
+    public static bool CanTeleport(Slot who, Slot to) => who != to && who.Hero != null && Living(who) && (to.Alive || Body(who, to));
+    /// Nobody else is up: then to somebody who is down, who may lie where there is no way to.
+    private static bool Body(Slot who, Slot to) => to.State == Presence.Dead && to.Hero != null && !Coop.Slots.Exists(o => o != who && o.Alive);
 
     public static void Teleport(Slot who, Slot to) => jump = (who, to);
 
@@ -682,7 +700,7 @@ public static class Rules {
         if (!Coop.Slots.Contains(j.Who) || !Coop.Slots.Contains(j.To) || !CanTeleport(j.Who, j.To)) return;
         var h = j.To.Hero;
         // In the air they may be above spikes: then to where they stood last.
-        Vector2 at = !h.cState.onGround && j.To.HasSafe ? j.To.Safe : (Vector2) h.transform.position;
+        Vector2 at = j.To.Alive && !h.cState.onGround && j.To.HasSafe ? j.To.Safe : (Vector2) h.transform.position;
         Appear(j.Who, at);
         Views.StartAt(j.Who, j.To);
         Plugin.Log.LogInfo($"Player {j.Who.Id + 1} teleported to player {j.To.Id + 1}");
@@ -694,17 +712,20 @@ public static class Rules {
         var h = lead.Hero;
         // Sprinting takes control away like a scene does. Who runs on into a room isn't to drag the others along for as long as they like.
         return Coop.Playing && !Ill && lead.State == Presence.Active && h != null && h.isHeroInPosition && !h.cState.transitioning && !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning
-            && h.renderer.enabled && (!h.controlReqlinquished && h.acceptingInput || PlayerData.instance.atBench || (h.cState.isSprinting || h.cState.isBackSprinting) && h.cState.onGround);
+            && h.renderer.enabled && (!h.controlReqlinquished && h.acceptingInput || PlayerData.instance.atBench || h.cState.swimming || (h.cState.isSprinting || h.cState.isBackSprinting) && h.cState.onGround);
+    }
+
+    /// Also when a partner has just left, and somebody got up because of that.
+    public static void Heal() {
+        if (healed.Count == 0 || Coop.Slots[0].Hero == null || !Coop.Playing) return;
+        foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s)) Coop.As(s, () => { int was = Routing.Sender; Routing.Sender = s.Index; try { EventRegister.SendEvent(EventRegisterEvents.HeroHealed); } finally { Routing.Sender = was; } });
+        foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s) && s.Health == 1) LastMask(s);
+        healed.Clear();
     }
 
     public static void Tick() {
         var lead = Coop.Slots[0];
         if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; foreach (var s in Coop.Slots) s.HasSafe = false; }
-        if (healed.Count > 0 && lead.Hero != null && Coop.Playing) {
-            foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s)) Coop.As(s, () => { int was = Routing.Sender; Routing.Sender = s.Index; try { EventRegister.SendEvent(EventRegisterEvents.HeroHealed); } finally { Routing.Sender = was; } });
-            foreach (var s in healed) if (s.Hero != null && Coop.Slots.Contains(s) && s.Health == 1) LastMask(s);
-            healed.Clear();
-        }
         Jump();
         WatchArena();
         Unwell(lead);
@@ -730,6 +751,7 @@ public static class Rules {
                         if (Special || s.Rest2 > 8f || !Coop.Slots.Exists(o => o != s && !o.Fallen && o.State != Presence.Dead)) Wake();
                         else if (by != null && Settled(s)) { PutDown(s, by); break; }
                     }
+                    if (Coop.Playing) Routing.Loosen(s);
                     s.Stuck = Coop.Playing && Routing.Abandoned(s) ? s.Stuck + Time.deltaTime : 0f;
                     if (s.Stuck > 3f) {
                         s.Stuck = 0f;
@@ -775,6 +797,7 @@ public static class Rules {
                     if (s.Timer > 0.5f && gm.GameState == GameState.PLAYING && a.Jump.WasPressed) GoBack(s);
                     break;
                 case Presence.Dead:
+                    if (!DiesAlone(s)) break; // the last one is dying, and everybody starts again
                     Help(s);
                     if (s.State != Presence.Dead || s.Help > 0f || !Coop.Playing || Plugin.Death.Value != DeathRule.Respawn) break;
                     s.Timer -= Time.deltaTime;
@@ -787,6 +810,7 @@ public static class Rules {
                     s.Timer += Time.deltaTime;
                     if (s.Timer < 0.15f || !Coop.Playing) break;
                     var with = lead.State == Presence.Active ? lead : Coop.Slots.Find(o => o.Alive);
+                    if (with == null && lead.State == Presence.Dead && !s.Fallen) with = lead; // they went down before anybody else was in
                     if (with == null) break;
                     if (s.Brought && Special) s.Fallen = s.Brought = false;
                     if (s.Fallen && s.Brought) {

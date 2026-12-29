@@ -89,6 +89,7 @@ public class Slot {
     public float Look, Ahead; // which way they look, and face
     public Vector2 LagVel, Step, Ease, EaseVel; // Step: how far their view has moved this frame. Ease: what a change of the camera rules still has to make up for
     public Vector4? Rules; public float Ruled; // the limits of their camera, and for how long there have been any
+    public float Lost; // for how long they have been in the grip of something that is gone
     public float Deaf; // how much farther away than they are everything sounds, while they aren't playing
     public Vector2 Heard; // the middle of what they last saw while they were
     public int Mask, Group;
@@ -154,7 +155,7 @@ public static class Coop {
     public static IEnumerator Wrap(Slot s, IEnumerator e, bool part = true) { var w = Steps(s, e, part); ours.Add(w, e); return w; }
     private static IEnumerator Steps(Slot s, IEnumerator e, bool part) {
         while (true) {
-            if (!Slots.Contains(s)) yield break;
+            if (!Slots.Contains(s)) { if (part) yield break; s = Slots[0]; } // what they have set off in the room goes on without them
             int was = Cur, sender = Routing.Sender;
             bool more;
             Use(s.Index); Routing.Sender = part ? s.Index : -1;
@@ -270,11 +271,11 @@ public static class Coop {
         if (!Joined) {
             // A lone player can't wait for anybody.
             if (Slots[0].State == Presence.Waiting) EarlyDriver.Instance.StartCoroutine(GoOn());
-            else if (Slots[0].State != Presence.Active) Rules.Appear(Slots[0], Slots[0].Safe);
+            else if (Slots[0].State != Presence.Active) Rules.Appear(Slots[0], Slots[0].Hero != null ? Slots[0].Hero.transform.position : Slots[0].Safe);
             Controls.Release(); Views.Reset();
         } else if (!Slots.Exists(t => t.State == Presence.Active || t.State == Presence.Waiting)) {
             var t = Slots.Find(x => x.State == Presence.Dead);
-            if (t != null) Rules.Appear(t, t.Safe);
+            if (t != null) Rules.Appear(t, t.Hero.transform.position);
         }
     }
 
@@ -282,7 +283,9 @@ public static class Coop {
     private static IEnumerator GoOn() {
         while (gm != null && gm.GameState != GameState.PLAYING && gm.GameState != GameState.MAIN_MENU) yield return null;
         if (Joined || Slots[0].State != Presence.Waiting) yield break;
-        if (Playing) Rules.CheckExits(); else Slots[0].State = Presence.Active;
+        // Nobody watches the entrance to a fight for a lone player.
+        if (Playing && Slots[0].Exit is not { Fight: true }) Rules.CheckExits();
+        else { if (Slots[0].Hero != null) Rules.Appear(Slots[0], Slots[0].Hero.transform.position); Slots[0].State = Presence.Active; }
     }
 
     public static void LeaveAll() {
@@ -297,6 +300,7 @@ public static class Coop {
         if (gm.GameState == GameState.MAIN_MENU) Left.Clear();
         if (Cur != 0) Use(0); // only after an exception
         Routing.Sender = -1;
+        Scripts.Speak(); Rules.Heal();
         if (!Joined) return;
         if (gm.GameState == GameState.MAIN_MENU || Slots[0].Hero == null && HeroController.UnsafeInstance == null) { LeaveAll(); return; }
         if (Slots[0].Hero == null) Slots[0].Hero = HeroController.UnsafeInstance;
