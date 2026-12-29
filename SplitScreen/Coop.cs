@@ -289,6 +289,11 @@ public static class Coop {
         while (Joined) Leave(Slots[Slots.Count - 1]);
         Slots[0].Hero = null; Slots[0].Spool = null; Slots[0].State = Presence.Active; Slots[0].Talker = null;
     }
+
+    /// On the way to the title screen the game destroys its own Hornet and everything a Hornet needs. The others go
+    /// first: they would run on without it until the title screen is there.
+    [HarmonyLib.HarmonyPatch(typeof(QuitToMenu), "Start")]
+    private static class QuitPatch { private static void Prefix() => LeaveAll(); }
     // ---- every frame -----------------------------------------------------------------------
 
     public static void Tick() {
