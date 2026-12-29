@@ -1,6 +1,7 @@
 name: installer
 on:
   push:
+    branches: ['**'] # not for release tags, which would skip the paths below
     paths: ['installer/**', 'tests/installer.*', '.github/workflows/installer.yml']
   workflow_dispatch:
 jobs:
