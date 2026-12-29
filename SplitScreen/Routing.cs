@@ -342,7 +342,9 @@ public static class Routing {
         if (s.Talker is InteractableBase i && (i == null || !i.gameObject.activeInHierarchy)) return true;
         if (s.Talker is not Fsm g) return false;
         // Back to looking out for somebody who comes near: it has forgotten whom it holds.
-        bool idle = g.ActiveStateName is "In Range" or "Out Of Range" || g.Name.StartsWith("Bench Control") && g.ActiveStateName is "Idle" or "Inert";
+        // The same when it has been switched off, though what it is part of stays.
+        bool idle = g.ActiveStateName is "In Range" or "Out Of Range" || g.Name.StartsWith("Bench Control") && g.ActiveStateName is "Idle" or "Inert"
+            || g.ActiveState == null || g.FsmComponent != null && !g.FsmComponent.enabled;
         if (!idle && g.GameObject != null && g.GameObject.activeInHierarchy) return false;
         return !pins.Exists(b => b.Pin == s && b.At != null && b.At.gameObject.activeInHierarchy && (!idle || b.At.gameObject != g.GameObject));
     }
@@ -810,6 +812,7 @@ public static class Routing {
         private static void Prefix(MonoBehaviour __instance, ref System.Collections.IEnumerator routine) {
             if (!Coop.Joined || routine == null || Coop.Wrapped(routine)) return;
             var type = routine.GetType(); var from = routine;
+            Note(from, type);
             if (type.DeclaringType == typeof(GameManager)) {
                 if (type.Name.StartsWith("<PlayerDeadFromHazard>")) routine = Coop.Wrap(Coop.Current, Rules.HazardAlone(Coop.Current));
                 return; // the others move everybody
@@ -835,6 +838,30 @@ public static class Routing {
         }
     }
     private static readonly ConditionalWeakTable<System.Collections.IEnumerator, System.Collections.IEnumerator> wrapped = new();
+
+    // Coroutines keep the Hornet they began with in their own variables, like the black thread that lies in wait for them.
+    private static readonly List<WeakReference> routines = new();
+    private static readonly Dictionary<Type, FieldInfo[]> kept = new();
+    private static void Note(System.Collections.IEnumerator routine, Type type) {
+        if (!kept.TryGetValue(type, out var fields))
+            kept[type] = fields = type.Assembly != typeof(HeroController).Assembly ? Array.Empty<FieldInfo>()
+                : AccessTools.GetDeclaredFields(type).Where(f => f.FieldType == typeof(HeroController) || f.FieldType == typeof(Transform) || f.FieldType == typeof(GameObject)).ToArray();
+        if (fields.Length == 0) return;
+        if (routines.Count % 64 == 63) routines.RemoveAll(w => !w.IsAlive);
+        routines.Add(new WeakReference(routine));
+    }
+
+    /// Somebody leaves the game: who was waiting for them turns to somebody else.
+    public static void Release(HeroController gone, HeroController stays) {
+        foreach (var w in routines) {
+            if (w.Target is not { } routine) continue;
+            foreach (var f in kept[routine.GetType()]) {
+                var v = f.GetValue(routine);
+                object now = ReferenceEquals(v, gone) ? stays : ReferenceEquals(v, gone.transform) ? stays.transform : ReferenceEquals(v, gone.gameObject) ? stays.gameObject : null;
+                if (now != null) f.SetValue(routine, now);
+            }
+        }
+    }
     [HarmonyPatch(typeof(MonoBehaviour), nameof(MonoBehaviour.StopCoroutine), typeof(System.Collections.IEnumerator))]
     private static class StopPatch { private static void Prefix(ref System.Collections.IEnumerator routine) { if (routine != null && wrapped.TryGetValue(routine, out var w)) routine = w; } }
 
