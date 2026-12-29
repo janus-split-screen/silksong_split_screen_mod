@@ -65,6 +65,7 @@ public class Slot {
     public Presence State;
     public float Timer;
     public float Help; public Slot Helper; public bool Helping, Sunk; public int Sinks; public float SankAt = -99f; // being revived: how far, and by whom
+    public Transform Under; public Vector3 UnderAt; public Vector2 Lay; // what a body lies on, and where both were
     public float Back = 1f;                // how much health they get up with
     public Vitals? Before;                 // how they were when they left
     public (int Health, int Silk)? Memory; // how they were before a memory, which starts with full health and gives back the old

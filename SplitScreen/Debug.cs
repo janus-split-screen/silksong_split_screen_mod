@@ -64,7 +64,7 @@ public class DebugMenu : MonoBehaviour {
         ("Dustroach: caught while the other one is hurt", "Softlock. Let one catch a player and click Hurt for the other one meanwhile. The caught one should be thrown and visible.", () => Go("Dust_01", "left1")),
         ("Cannon: shot while the other one is hurt", "Softlock. Climb into a cannon, fire, and click Hurt for the other one during the flight.", () => Go("Bay_Fort_06", "right3")),
         ("Trail: kneeling while the other one is hurt", "Softlock. Kneel at the trail and click Hurt for the other one at once. Takes on Gurr's quest: changes your save.", () => Fight("Bone_East_24", "left1", "q:Ant Trapper;+blackThreadWorld")),
-        ("Barnacle: eaten with one mask", "Softlock. One mask, get caught, don't struggle. The Barnacle should let go, and whoever is helped up should be visible. Also with the other one standing nearer to it.", () => Go("Aqueduct_01", "left1")),
+        ("Barnacle: eaten with one mask", "Softlock. One mask, get caught, don't struggle. The Barnacle should let go, and whoever is helped up should be visible. Also with the other one standing nearer to it.", () => Go("Aqueduct_01", "right1")),
         ("Blue Angel: the lens kills somebody", "Softlock. One mask, get caught by the lens. The fight should go on for the other one. Changes your save.", () => Fight("Bay_Cave_10", "left1", "defeatedBlueAngel;encounteredBlueAngel")),
         ("Coral Tower: somebody dies above", "Softlock. One goes down in the last arena while the other one is still in the shaft below.", () => Fight("Memory_Coral_Tower", "door_wakeInMemory", "defeatedCoralKing;encounteredCoralKing")),
         ("Fight: leaving while one waits", "Softlock. One waits at the fight, then remove the other one in the pause menu. Whoever waited should be able to move and fight.", () => Fight("Greymoor_04", "left3", "")),
@@ -412,6 +412,8 @@ public class DebugMenu : MonoBehaviour {
         if (!Ready) return;
         // Nobody stays behind, down or at an exit.
         if (Coop.Slots.Find(s => s.State == Presence.Active) is { } up) foreach (var s in Coop.Slots) if (s.State is Presence.Dead or Presence.Waiting) Rules.Appear(s, up.Hero.transform.position);
+        // Whoever leaves swimming arrives swimming, also on dry land.
+        foreach (var s in Coop.Slots) if (s.Alive) Coop.As(s, () => s.Hero.GetComponent<HeroWaterController>().ExitWaterRegionIfInside());
         status = scene + " by " + gate; Plugin.Log.LogInfo("Debug: to " + status);
         Open(false);
         gm.BeginSceneTransition(new GameManager.SceneLoadInfo { SceneName = scene, EntryGateName = gate, HeroLeaveDirection = GatePosition.unknown, WaitForSceneTransitionCameraFade = true, Visualization = GameManager.SceneLoadVisualizations.Default });

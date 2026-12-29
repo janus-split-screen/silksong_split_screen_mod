@@ -456,12 +456,22 @@ public static class Rules {
         if ((!Floor(at) || s.Sunk && s.Sinks > 0 && Time.time - s.SankAt < 5f) && Firm(s) is { } mate) { at = mate.Safe; s.Safe = at; }
         Freeze(s);
         h.transform.position = new Vector3(at.x, at.y, h.transform.position.z);
-        s.State = Presence.Dead;
+        s.State = Presence.Dead; s.Under = null;
         s.Timer = Plugin.RespawnDelay.Value;
         s.Help = 0f; s.Helper = null;
         s.Back = Plugin.Death.Value == DeathRule.Revive ? 0f : 0.5f;
         h.renderer.enabled = Helpable; h.renderer.forceRenderingOff = false;
         if (Helpable) Coop.As(s, () => { PlayerData.instance.health = 0; h.animCtrl.StopControl(); h.animCtrl.animator.Play("Prostrate"); });
+    }
+
+    /// A boat or a raft goes up and down, and whoever lies on it goes along.
+    private static void Ride(Slot s) {
+        var t = s.Hero.transform; var at = (Vector2) t.position;
+        // Somebody may have laid them elsewhere in the meantime.
+        if (s.Under != null && at == s.Lay) { t.position += s.Under.position - s.UnderAt; }
+        else s.Under = Physics2D.Raycast(at, Vector2.down, Feet(s) + 1f, 1 << 8).transform;
+        if (s.Under != null) s.UnderAt = s.Under.position;
+        s.Lay = t.position;
     }
 
     public const int HelpCosts = 2; // masks somebody needs to have
@@ -832,6 +842,7 @@ public static class Rules {
                     if (s.Timer > 0.5f && gm.GameState == GameState.PLAYING && a.Jump.WasPressed) GoBack(s);
                     break;
                 case Presence.Dead:
+                    Ride(s);
                     if (!DiesAlone(s)) break; // the last one is dying, and everybody starts again
                     Help(s);
                     if (s.State != Presence.Dead || s.Help > 0f || !Coop.Playing || Plugin.Death.Value != DeathRule.Respawn) break;

@@ -551,8 +551,9 @@ public static class Views {
         if (now != sea) { sea = now; if (sea != null) seaWidth = sea.localScale.x; }
     }
 
-    /// The waves are only about as wide as the normal picture: they grow with it.
-    private static void Widen(float zoom) { if (sea != null) { var s = sea.localScale; s.x = seaWidth * zoom; sea.localScale = s; } }
+    /// The waves are only about as wide as the normal picture, and the ones further back are the first to end inside a
+    /// zoomed out one: they grow a good deal faster than the picture does.
+    private static void Widen(float zoom) { if (sea != null) { var s = sea.localScale; s.x = seaWidth * (1f + 3f * Mathf.Max(0f, zoom - 1f)); sea.localScale = s; } }
 
     /// Some things go wherever the camera goes, like the open sea, which is only about as wide as the screen. They come
     /// along for everybody's picture.
