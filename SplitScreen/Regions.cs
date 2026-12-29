@@ -145,7 +145,7 @@ public static class Regions {
 
     // ---- salt water and maggots ---------------------------------------------------------------------
 
-    private static bool Swims(SurfaceWaterRegion w, Slot s) => s.Alive && s.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } && w.Bounds.Contains(new Vector3(s.Hero.transform.position.x, Mathf.Min(s.Hero.transform.position.y, w.Bounds.max.y - 0.01f), w.Bounds.center.z));
+    public static bool Swims(SurfaceWaterRegion w, Slot s) => s.Alive && s.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } && w.Bounds.Contains(new Vector3(s.Hero.transform.position.x, Mathf.Min(s.Hero.transform.position.y, w.Bounds.max.y - 0.01f), w.Bounds.center.z));
 
     [HarmonyPatch(typeof(SaltWater), "OnHeroEnteredWater")]
     private static class SaltInPatch {
@@ -209,6 +209,16 @@ public static class Regions {
 
     /// The world listens to everybody who plays. Each Hornet has a stage of her own.
     private static HeroPerformanceRegion Stage(Slot s) => s?.Hero == null ? null : s.Hero.GetComponentInChildren<HeroPerformanceRegion>(true);
+    /// The closest of those who play, or null.
+    public static Slot Performer(Transform at) {
+        Slot best = null; float d = float.MaxValue;
+        if (at != null) foreach (var s in Coop.Slots) {
+            if (s.Hero == null || !(s.Hero.cState.needolinPlayingMemory || Stage(s) is { isPerforming: true })) continue;
+            float x = Vector2.Distance(at.position, s.Hero.transform.position);
+            if (x < d) { d = x; best = s; }
+        }
+        return best;
+    }
     [HarmonyPatch(typeof(HeroPerformanceRegion), nameof(HeroPerformanceRegion.IsPerforming), MethodType.Getter)]
     private static class PlayPatch {
         private static void Postfix(ref bool __result) { if (!__result && Coop.Joined) foreach (var s in Coop.Slots) if (Stage(s) is { isPerforming: true }) { __result = true; return; } }
@@ -217,15 +227,17 @@ public static class Regions {
     private static class HeardPatch {
         private static bool again;
         private static IEnumerable<MethodBase> TargetMethods() => new[] { "GetAffectedState", "GetAffectedStateWithRadius", "IsPlayingInRange" }.Select(n => (MethodBase) AccessTools.Method(typeof(HeroPerformanceRegion), n));
-        private static void Postfix(object[] __args, MethodBase __originalMethod, ref object __result) {
-            if (!Coop.Joined || again || Convert.ToInt32(__result) != 0) return;
+        // Only of those who play: somebody who stands about would be heard as well.
+        private static bool Prefix(object[] __args, MethodBase __originalMethod, ref object __result) {
+            if (!Coop.Joined || again) return true;
             var was = HeroPerformanceRegion._instance;
             foreach (var s in Coop.Slots) {
-                if (Stage(s) is not { isPerforming: true } r || r == was) continue;
+                if (Stage(s) is not { isPerforming: true } r) continue;
                 again = true; HeroPerformanceRegion._instance = r;
                 try { __result = __originalMethod.Invoke(null, __args); } finally { again = false; HeroPerformanceRegion._instance = was; }
-                if (Convert.ToInt32(__result) != 0) return;
+                if (Convert.ToInt32(__result) != 0) break;
             }
+            return false;
         }
     }
 }

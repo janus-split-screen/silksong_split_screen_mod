@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
+using HutongGames.PlayMaker;
 using InControl;
 using UnityEngine;
 
@@ -277,7 +278,7 @@ public static class Scripts {
         private static void Prefix(InteractableBase interactible) { if (Coop.Joined) Drop(r => r.Interactable == interactible); everything.RemoveAll(r => r.Interactable == interactible); }
     }
     [HarmonyPatch(typeof(InteractManager), "ResetState")]
-    private static class ResetPatch { private static void Prefix() { Drop(_ => true); everything.Clear(); Engaged = null; } }
+    private static class ResetPatch { private static void Prefix() { Drop(_ => true); everything.Clear(); Engaged = null; parked = null; } }
     public static void Forget() => Drop(_ => true);
 
     /// Who is talking to somebody, resting or going through a door at the moment.
@@ -285,14 +286,67 @@ public static class Scripts {
     [HarmonyPatch(typeof(InteractManager), nameof(InteractManager.BlockingInteractable), MethodType.Setter)]
     private static class EngagedPatch {
         // Getting one's control back ends it, but not for somebody else.
-        private static bool Prefix(InteractableBase value) => value != null || !Coop.Joined || Engaged == null || !Coop.Slots.Contains(Engaged) || Engaged.Index == Coop.Cur || InteractManager.BlockingInteractable == null;
+        private static bool Prefix(InteractableBase value) {
+            if (!Coop.Joined) return true;
+            if (parked is { } p && p.Who == Coop.Current) { parked = value == null ? null : (p.Who, value); return false; }
+            if (Engaged == null || !Coop.Slots.Contains(Engaged) || Engaged.Index == Coop.Cur || Blocking == null) return true;
+            if (value == null) return false;
+            // Something begins for somebody else, by itself or because the first one only rests: the first one's waits below it.
+            if (Blocking != value) { parked = (Engaged, Blocking); Engaged = null; }
+            return true;
+        }
         private static void Postfix(InteractableBase value, bool __runOriginal) {
             if (!__runOriginal) return;
-            if (value == null) Engaged = null; else if (Coop.Joined && (Engaged == null || !Coop.Slots.Contains(Engaged))) Engaged = Coop.Current; }
+            if (value != null) { if (Coop.Joined && (Engaged == null || !Coop.Slots.Contains(Engaged))) Engaged = Coop.Current; return; }
+            Engaged = null;
+            if (parked is not { } p) return;
+            parked = null;
+            if (!Coop.Slots.Contains(p.Who) || p.Who.Hero == null || !p.Who.Hero.controlReqlinquished || p.What == null) return;
+            Engaged = p.Who; ManagerSingleton<InteractManager>.UnsafeInstance.blockingInteractable = p.What;
+        }
+    }
+    private static (Slot Who, InteractableBase What)? parked;
+    /// What the game has written down, whoever asks.
+    public static InteractableBase Blocking { get { var m = ManagerSingleton<InteractManager>.UnsafeInstance; return m != null ? m.blockingInteractable : null; } }
+    public static bool AtBench(Slot s) => s.Index == Coop.Cur ? PlayerData.instance.atBench : s.Vitals.AtBench;
+
+    /// While somebody rests the others can go on talking, shopping and looking at their things, and anybody can pause.
+    [HarmonyPatch(typeof(InteractManager), nameof(InteractManager.BlockingInteractable), MethodType.Getter)]
+    private static class BlockingPatch {
+        private static void Postfix(ref InteractableBase __result) {
+            if (!Coop.Joined) return;
+            if (parked is { } p && p.Who == Coop.Current) __result = p.What;
+            else if (__result != null && Engaged is { } e && e.Index != Coop.Cur && Coop.Slots.Contains(e) && AtBench(e)) __result = null;
+        }
+    }
+
+    /// There is one box for everything that is said. What wants to begin while somebody else is reading waits until they have finished, or they would never be let go.
+    [HarmonyPatch]
+    private static class SpeechPatch {
+        private static IEnumerable<MethodBase> TargetMethods() => new[] { "DoAction", "DoActionNoComponent" }.Select(n => (MethodBase) AccessTools.DeclaredMethod(typeof(HutongGames.PlayMaker.Actions.RunDialogueBase), n));
+        private static bool Prefix(HutongGames.PlayMaker.Actions.RunDialogueBase __instance, object __0, MethodBase __originalMethod) {
+            if (!Coop.Joined || speaking || !Reading || Engaged is not { } e || !Coop.Slots.Contains(e) || e.Index == Coop.Cur) return true;
+            var by = DialogueBox._instance.instigator as PlayMakerNPC;
+            if (by == null || by == __0 as PlayMakerNPC || by.CustomEventTarget == __instance.Fsm.FsmComponent || by.dialogueFsm == __instance.Fsm.FsmComponent) return true; // another line of the same scene
+            speeches.Add(new Speech { Step = __instance, State = __instance.Fsm.ActiveState, Who = Coop.Current, Say = () => __originalMethod.Invoke(__instance, new[] { __0 }) });
+            return false;
+        }
+    }
+    private class Speech { public HutongGames.PlayMaker.Actions.RunDialogueBase Step; public FsmState State; public Slot Who; public Action Say; }
+    private static readonly List<Speech> speeches = new();
+    private static bool speaking; private static float silence;
+    private static bool Reading => DialogueBox._instance is { } b && b != null && b.isDialogueRunning && (b.isPrintingText || b.waitingToAdvance || silence < 1f);
+    public static void Speak() {
+        silence = DialogueBox._instance is { } b && b != null && b.isDialogueRunning && !b.isPrintingText && !b.waitingToAdvance ? silence + Time.deltaTime : 0f;
+        if (speeches.Count == 0 || Reading) return;
+        var next = speeches[0]; speeches.RemoveAt(0);
+        if (next.Step.Fsm?.FsmComponent is not { } f || f == null || !f.isActiveAndEnabled || next.Step.Fsm.ActiveState != next.State) return;
+        speaking = true;
+        try { Routing.Run(f, Coop.Slots.Contains(next.Who) ? next.Who : Coop.Slots[0], next.Say); } finally { speaking = false; }
     }
     public static bool With(Transform t, out Slot s) {
         s = Engaged;
-        if (s == null || !Coop.Slots.Contains(s) || t == null || InteractManager.BlockingInteractable is not { } i || i == null) return false;
+        if (s == null || !Coop.Slots.Contains(s) || t == null || Blocking is not { } i || i == null) return false;
         return t.IsChildOf(i.transform) || i.transform.IsChildOf(t);
     }
     /// Being hit ends a conversation, but only one's own.

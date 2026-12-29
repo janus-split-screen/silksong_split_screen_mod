@@ -162,11 +162,16 @@ public static class Controls {
     public static bool Swallow => Time.frameCount <= swallow;
 
     /// Pause once when somebody's controller goes away.
+    private static float pause;
     private static void WatchLost() {
         foreach (var s in Coop.Slots) {
             if (s.Index == 0 || s.Pad == null) continue;
-            if (s.Pad.IsAttached) s.PadLost = false;
-            else if (!s.PadLost && Coop.Playing) { s.PadLost = true; Plugin.Log.LogInfo($"Player {s.Id + 1} lost their controller"); gm.StartCoroutine(gm.PauseGameToggle(true)); }
+            if (s.Pad.IsAttached) s.PadLost = s.PadPause = false;
+            else if (!s.PadLost && Coop.Playing) { s.PadLost = s.PadPause = true; Plugin.Log.LogInfo($"Player {s.Id + 1} lost their controller"); }
+            // The game doesn't pause at any time, like while a scene is playing. Then as soon as it does.
+            if (!s.PadPause) continue;
+            if (gm.isPaused) s.PadPause = false;
+            else if (Coop.Playing && Time.unscaledTime > pause) { pause = Time.unscaledTime + 1f; gm.StartCoroutine(gm.PauseGameToggle(true)); }
         }
     }
 

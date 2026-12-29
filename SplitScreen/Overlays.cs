@@ -13,6 +13,7 @@ public static class Overlays {
     private const int HudLayer = 5, OwnLayer = 6; // nothing else draws the second
     private class Own { public StatusVignette Vignette; public Renderer[][] Kinds; public Renderer[] All; }
     private static readonly Dictionary<int, Own> owns = new();
+    private static int Key(Slot s) => s.Index == 0 ? 0 : s.Id + 100; // places in the row change when somebody leaves
     private static StatusVignette first;
     private static Camera lens;
     private static readonly List<GameObject> moved = new();
@@ -21,7 +22,7 @@ public static class Overlays {
     private static class Instance {
         private static void Postfix(ref StatusVignette __result) {
             if (__result == null || !Coop.Joined || Coop.Cur <= 0) return;
-            __result = For(Coop.Cur, __result).Vignette;
+            __result = For(Key(Coop.Current), __result).Vignette;
         }
     }
 
@@ -68,7 +69,7 @@ public static class Overlays {
             For(0, found);
         }
         if (!owns.ContainsKey(0)) For(0, first);
-        foreach (var gone in new List<int>(owns.Keys)) if (gone > 0 && !Coop.Slots.Exists(s => s.Index == gone)) {
+        foreach (var gone in new List<int>(owns.Keys)) if (gone > 0 && !Coop.Slots.Exists(s => Key(s) == gone)) {
             if (owns[gone].Vignette != null) Object.Destroy(owns[gone].Vignette.gameObject);
             owns.Remove(gone);
         }
@@ -100,7 +101,7 @@ public static class Overlays {
             Own best = null; float most = -1f;
             foreach (var s in Coop.Slots) {
                 if (split && view != null && (s.Weight <= 0f || (s.View - view.View).sqrMagnitude >= Views.Same * Views.Same)) continue;
-                if (!owns.TryGetValue(s.Index, out var own) || own.Vignette == null) continue;
+                if (!owns.TryGetValue(Key(s), out var own) || own.Vignette == null) continue;
                 var v = own.Vignette.vignettes[kind];
                 if (v == null || !v.gameObject.activeInHierarchy) continue;
                 float much = Mathf.Max(own.Vignette.mixTValues[kind, 0], own.Vignette.mixTValues[kind, 1]);

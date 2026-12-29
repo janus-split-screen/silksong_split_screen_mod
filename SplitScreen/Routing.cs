@@ -31,7 +31,8 @@ public static class Routing {
         public Slot Pin;    // whose scene it is playing
         public Slot Only;   // a copy that is for one player alone
         public Slot Prey; public float Bitten; // whom it is biting, and since when
-        public Slot Wounded; // whom it has left reeling, to be released by a later blow
+        public Slot Due; public float Until; // who has set it off without touching it
+        public Slot Wounded; // whom it has left reeling or holds in its grip, to be released by a later blow
     }
 
     private static readonly ConditionalWeakTable<Fsm, Binding> bindings = new();
@@ -86,7 +87,7 @@ public static class Routing {
         return false;
     }
 
-    public static Slot Talking => Scripts.Engaged is { } e && Coop.Slots.Contains(e) && InteractManager.BlockingInteractable != null ? e : Coop.Slots.Find(s => s.Talker != null);
+    public static Slot Talking => Scripts.Engaged is { } e && Coop.Slots.Contains(e) && Scripts.Blocking != null ? Scripts.AtBench(e) && Opener is { } o ? o : e : Coop.Slots.Find(s => s.Talker != null);
 
     // ---- scripts ---------------------------------------------------------------------------
 
@@ -164,7 +165,8 @@ public static class Routing {
         if (!Coop.Joined) return true;
         var s = Whose(r, false, out bool part);
         if (!part) return true;
-        if (Sender >= 0 && Sender != s.Index) return false;
+        // The parcel is everybody's, and player 1's display shows it.
+        if (Sender >= 0 && Sender != s.Index) { if (r.GetComponent<DeliveryHudIcon>() == null) return false; }
         scope = Save();
         Coop.Use(s.Index); Sender = s.Index;
         return true;
@@ -212,7 +214,7 @@ public static class Routing {
     private static readonly List<Binding> pins = new();
 
     /// Traps and bosses that chew on somebody: until they let go it is the same one, no matter who comes closer.
-    private static bool Reeling(Slot s) => s.Alive && FSMUtility.LocateFSM(s.Hero.gameObject, Roars)?.ActiveStateName is { } n && n.StartsWith("Wound");
+    private static bool Reeling(Slot s) => s.Alive && FSMUtility.LocateFSM(s.Hero.gameObject, Roars)?.ActiveStateName is { } n && (n.StartsWith("Wound") || n.StartsWith("Hero Grab"));
     private static bool Bites(Binding b) => b.Prey != null && Coop.Slots.Contains(b.Prey) && (Held(b.Prey) || b.Prey.Alive && Time.time < b.Bitten + 0.3f);
     [HarmonyPatch]
     private static class ChewPatch {
@@ -228,6 +230,47 @@ public static class Routing {
         private static void Prefix(GameObject __0, FsmEvent __1) {
             if (Coop.Joined && Running != null && __0 != null && __1 != null && __1.Name.StartsWith("MULTI ") && bindings.TryGetValue(Running, out var b) && b.Kind == Kind.World
                 && Coop.Of(__0.transform) is { } s && s.Hero.gameObject == __0) { b.Prey = s; b.Bitten = Time.time; }
+            if (Coop.Joined && Running != null && __0 != null && __1?.Name is "HERO GRAB" or "HERO GRAB VULNERABLE" && Coop.Of(__0.transform) is { } held && held.Hero.gameObject == __0) Grip(held);
+        }
+    }
+
+    /// Whoever is grabbed belongs to the grabber until it lets go: to the machine that does it, and to those that run it as a part of theirs.
+    private static void Grip(Slot s) {
+        for (var f = Running; f != null; f = f.Host) if (Get(f) is { Kind: Kind.World } b) { b.Wounded = s; grips[s] = f; }
+    }
+    private static readonly Dictionary<Slot, Fsm> grips = new();
+
+    /// Only the grabber frees a Hornet it has grabbed. If it is gone, or has forgotten about her, nobody would.
+    public static void Loosen(Slot s) {
+        if (!grips.TryGetValue(s, out var by)) return;
+        var f = FSMUtility.LocateFSM(s.Hero.gameObject, Roars);
+        if (f == null || f.ActiveStateName is not { } n || !n.StartsWith("Hero Grab")) { grips.Remove(s); s.Lost = 0f; return; }
+        bool gone = n == "Hero Grab" && (by.GameObject == null || !by.GameObject.activeInHierarchy || by.ActiveStateName == "Idle");
+        s.Lost = gone ? s.Lost + Time.deltaTime : 0f;
+        if (s.Lost < 1.5f) return;
+        Plugin.Log.LogWarning($"Player {s.Id + 1} was grabbed by something that is gone. Letting go");
+        grips.Remove(s); s.Lost = 0f;
+        Run(f, s, () => f.SendEvent("HERO GRAB RELEASE FORCED"));
+    }
+
+    /// Who dies in the grip of something is never let go of: they would stay unseen, even when they are up again.
+    public static void Drop(Slot s) {
+        grips.Remove(s); s.Lost = 0f;
+        var f = FSMUtility.LocateFSM(s.Hero.gameObject, Roars);
+        if (f?.ActiveStateName is { } n && n.StartsWith("Hero Grab")) Run(f, s, () => f.SendEvent("ROAR WOUND CANCEL"));
+    }
+
+    /// Some things have done their work when they have killed Hornet, as the room begins anew then. Here it goes on.
+    public static void Sated() {
+        foreach (var p in PlayMakerFSM.FsmList.ToArray())
+            if (p != null && p.isActiveAndEnabled && p.ActiveStateName == "Kill Hornet" && p.Fsm.GetState("Throw Hero") != null) p.SetState("Throw Hero");
+    }
+
+    /// The same for a scene that ends with the blow that kills: it takes its other way out, and the blow after that kills as well.
+    [HarmonyPatch(typeof(HeroController), nameof(HeroController.WillDamageCauseDeath))]
+    private static class LastBlowPatch {
+        private static void Postfix(HeroController __instance, ref bool __result) {
+            if (__result && Coop.Joined && Running?.GetState("Kill Hero") is { Transitions.Length: 0 } && Coop.Of(__instance) is { } s && Rules.DiesAlone(s)) __result = false;
         }
     }
 
@@ -312,6 +355,8 @@ public static class Routing {
                 return b.Slot is { Alive: true } && Coop.Slots.Contains(b.Slot) ? b.Slot : Coop.Slots[0];
         }
         if (b.Only != null && Coop.Slots.Contains(b.Only)) return b.Only;
+        // A machine that another one runs as a part of itself is about the same Hornet.
+        if (f.Host is { } host && host != f && Get(host) is { Kind: Kind.World } hb) return Running == host && hb.Slot != null && Coop.Slots.Contains(hb.Slot) ? hb.Slot : Choose(host, hb);
         // Nobody else gets the blow that ends a flurry: the one it caught would stay wounded for good.
         if (b.Wounded != null) { if (Coop.Slots.Contains(b.Wounded) && Reeling(b.Wounded)) return b.Wounded; b.Wounded = null; }
         if (Bites(b)) return b.Prey;
@@ -322,6 +367,9 @@ public static class Routing {
         if (Scripts.With(b.At, out var engaged)) return engaged;
         if (Toucher != null) return Toucher;
         for (var t = b.At; owned.Count > 0 && t != null; t = t.parent) if (owned.TryGetValue(t.gameObject, out var o) && Coop.Slots.Contains(o)) return o;
+        // Whoever plays is meant, not somebody who only stands closer.
+        if (Regions.Performer(b.At) is { } player && Listens(f)) { b.Next = Time.time + 0.5f; return player; }
+        if (b.Due != null) { if (Time.time < b.Until && b.Due.Alive && Coop.Slots.Contains(b.Due)) return b.Due; b.Due = null; }
         var here = b.Slot;
         if (inside.Count > 0 && b.At != null && inside.TryGetValue(b.At.gameObject, out var set) && set.Count > 0) { // others may have been here before anybody joined
             foreach (var c in set) if (c != null && Coop.Of(c.transform) is { Alive: true } s && Acted(s)) { b.Next = Time.time + 0.3f; return s; }
@@ -330,6 +378,38 @@ public static class Routing {
         b.Next = Time.time + 0.2f;
         if (b.At == null) return here ?? Coop.Slots[0];
         return Coop.Nearest(b.At.position, here, b.Head);
+    }
+
+    private static bool Listens(Fsm f) => f.ActiveState?.Actions is { } doing && doing.Any(a => a is CheckHeroPerformanceRegionBase or GetHeroCState { VariableName: { Value: "needolinPlayingMemory" or "needolinPlaying" } });
+
+    /// Traps that count who is in reach get whoever is, and not somebody close by.
+    [HarmonyPatch]
+    private static class ReachPatch {
+        private static IEnumerable<MethodBase> TargetMethods() => new[] { typeof(CheckTrackTriggerCount), typeof(CheckTrackTriggerCountV2) }.Select(t => (MethodBase) AccessTools.Method(t, "CheckCount"));
+        private static void Postfix(FsmStateAction __instance, bool __result) {
+            if (!__result || !Coop.Joined || Running != __instance.Fsm || !bindings.TryGetValue(__instance.Fsm, out var b) || b.Kind != Kind.World || Busy(__instance.Fsm, b) != null) return;
+            var track = __instance is CheckTrackTriggerCount one ? one.track : ((CheckTrackTriggerCountV2) __instance).track;
+            if (track == null) return;
+            Slot best = null; float d = float.MaxValue;
+            foreach (var g in track.InsideGameObjects) {
+                if (g == null || Coop.Of(g.transform) is not { Alive: true } s) continue;
+                if (s == b.Slot) return;
+                float x = Vector2.Distance(s.Hero.transform.position, track.transform.position);
+                if (x < d) { d = x; best = s; }
+            }
+            if (best != null) { b.Due = best; b.Until = Time.time + 1f; }
+        }
+    }
+
+    private static readonly HashSet<string> news = new() { "FSM CANCEL", "HERO DAMAGED", "HERO DAMAGED EXTRA", "HERO SURFACE ENTER", "HERO SURFACE EXIT", "HERO HAZARD DEATH", "HERO HAZARD WATER DEATH" };
+    /// Whom this holds, talks to or shows something at the moment, or null.
+    private static Slot Busy(Fsm f, Binding b) {
+        if (b.Kind == Kind.Interface) return Talking ?? (PlayerData.instance.isInventoryOpen ? Opener : null);
+        if (b.Kind != Kind.World) return null;
+        if (b.Wounded != null && Coop.Slots.Contains(b.Wounded) && Reeling(b.Wounded)) return b.Wounded;
+        if (Bites(b)) return b.Prey;
+        if (b.Pin != null && Held(b.Pin)) return b.Pin;
+        return Holding(f, b) ?? (Scripts.With(b.At, out var engaged) ? engaged : null);
     }
 
     private static HeroActions ActionsOf(Slot s) => s.Index == Coop.Cur ? GameManager.UnsafeInstance.inputHandler.inputActions : s.Actions;
@@ -374,6 +454,8 @@ public static class Routing {
             if (b.Kind == Kind.Hero && b.Slot.Index != Sender) return false;
             if (b.Kind == Kind.Vitals && b.Owner.Index != Sender) return false;
             if (b.Kind == Kind.Fade && Rules.Quiet(Coop.Slots[Sender])) return false;
+            // Nor to what holds somebody else, which would break off without letting go of them.
+            if (news.Contains(e.Name) && Busy(f, b) is { } with && with.Index != Sender) return false;
         }
         else if (e != null && b.Kind == Kind.Hero && b.Slot.Index != Coop.Cur && e.Name == "FSM CANCEL" && Coop.Playing) return false;
         // The display itself adds the mask to the save data, so only one may.
@@ -386,11 +468,19 @@ public static class Routing {
         // Whoever struck a guard gets the answer, not somebody who only stands closer.
         if (e != null && b.Kind == Kind.World && e.Name == "BLOCKED HIT" && striker is { Alive: true } && Coop.Slots.Contains(striker) && !Bites(b) && !(b.Pin != null && Held(b.Pin))) { s = striker; b.Next = Time.time + 0.3f; }
         if (s == null) return true;
+        // What they have set off goes on being about them, until it has taken hold of them or has had the time to.
+        if (e != null && b.Kind == Kind.World && s == Toucher && s.Alive) { b.Due = s; b.Until = Time.time + 0.5f; }
         scope = Save();
         Coop.Use(s.Index);
         if (b.Kind == Kind.Hero) { Sender = s.Index; Running = null; Toucher = null; }
         else { Sender = b.Kind == Kind.Vitals ? s.Index : -1; Running = f; Bind(f, b, s); }
         return true;
+    }
+
+    /// As if they had touched it.
+    public static void Touched(Slot s, Action what) {
+        var scope = Save();
+        try { Coop.Use(s.Index); Sender = -1; Toucher = s; Running = null; what(); } finally { Back(scope); }
     }
 
     public static void RunFor(Slot s, Action what) {
@@ -417,6 +507,7 @@ public static class Routing {
             __state = default;
             if (!Coop.Joined) return true;
             if (fsmEvent != null && fsmEvent.Name == "BG CLOSE") Rules.GatesClose();
+            if (fsmEvent != null && fsmEvent.Name == "AUTO CLOSE" && Toucher is { Alive: true } climber && __instance.ActiveStateName == "Opened") Rules.GatesClose(climber);
             return Enter(__instance, fsmEvent, out __state);
         }
         private static void Finalizer(Scope __state) => Back(__state);
@@ -440,7 +531,7 @@ public static class Routing {
             else if (Coop.Joined && Sender < 0 && Coop.Playing && personal.Contains(eventNameHash)) { __state = Save(); Sender = Coop.Cur; }
         }
         private static void Finalizer(Scope __state) => Back(__state);
-        private static readonly HashSet<int> personal = new() { EventRegisterEvents.FsmCancel, EventRegisterEvents.HeroSurfaceEnter, EventRegisterEvents.HeroSurfaceExit, EventRegisterEvents.HeroHazardDeath, EventRegisterEvents.HeroHazardWaterDeath, EventRegisterEvents.HeroDamaged, EventRegisterEvents.HeroDamagedExtra };
+        private static readonly HashSet<int> personal = new() { EventRegisterEvents.FsmCancel, EventRegisterEvents.HeroSurfaceEnter, EventRegisterEvents.HeroSurfaceExit, EventRegisterEvents.HeroHazardDeath, EventRegisterEvents.HeroHazardWaterDeath, EventRegisterEvents.HeroDamaged, EventRegisterEvents.HeroDamagedExtra, EventRegisterEvents.AddBlueHealth, EventRegisterEvents.AddQueuedBlueHealth };
     }
 
     /// Hornets tell "the" HUD that they have been healed. Opening and closing is copied by Panel.
@@ -564,6 +655,9 @@ public static class Routing {
         return true;
     }
 
+    /// Somebody leaves while somebody else stays.
+    public static bool Others(Component area, Collider2D left) => Coop.Joined && area != null && left != null && Coop.Of(left.transform) is { Hero: not null } s && StillIn(area, left, s);
+
     /// Somebody may have been in there before anybody counted, like player 1 when the others join.
     private static bool StillIn(Component self, Collider2D other, Slot leaving) {
         bool body = other == leaving.Hero.col2d;
@@ -602,6 +696,18 @@ public static class Routing {
         }
     }
 
+    /// The same if the machine is somewhere else than the place it watches.
+    [HarmonyPatch]
+    private static class FarArenaPatch {
+        private static IEnumerable<MethodBase> TargetMethods() => new[] { "TriggerEnter2D", "TriggerStay2D" }.Select(n => (MethodBase) AccessTools.DeclaredMethod(typeof(Trigger2dEvent), n));
+        private static bool Prefix(Trigger2dEvent __instance, Collider2D __0, MethodBase __originalMethod) {
+            if (!Coop.Joined || __0 == null || __instance.gameObject.OwnerOption == OwnerDefaultOption.UseOwner || Coop.Of(__0.transform) is not { } who || !Arena(__instance.Fsm)) return true;
+            if (!__originalMethod.Name.Contains((int) __instance.trigger == (int) PlayMakerUnity2d.Trigger2DType.OnTriggerEnter2D ? "Enter" : (int) __instance.trigger == (int) PlayMakerUnity2d.Trigger2DType.OnTriggerStay2D ? "Stay" : "none")) return true;
+            if (__instance.collideTag is { IsNone: false, Value: { Length: > 0 } tag } && tag != "Untagged" && !__0.CompareTag(tag) || __instance.gameObject.GameObject.Value is not { } place || place == null) return true;
+            return Rules.EnterArena(who, place, who.Hero.transform == __0.transform);
+        }
+    }
+
     /// Hornet falling ill is player 1's part of the story. Somebody who runs ahead doesn't start it.
     [HarmonyPatch(typeof(Trigger2dEvent), "TriggerEnter2D")]
     private static class SicknessPatch {
@@ -611,7 +717,7 @@ public static class Routing {
     private static Collider2D ColliderOf(object o) => o as Collider2D ?? (o as Collision2D)?.collider;
 
     // Scripts that remember only that "somebody" is inside.
-    private static readonly HashSet<Type> yesOrNo = new() { typeof(PlayMakerUnity2DProxy), typeof(HeroDetect), typeof(GrimmEnemyRange), typeof(EnemyWakeRegion), typeof(MusicRegion), typeof(RegionSetAudio), typeof(RainVibrationRegion), typeof(SceneryTriggerCircle), typeof(TriggerActivateComponent), typeof(TriggerActivateGameObject), typeof(GradeTrigger), typeof(Remasker), typeof(ActivationRange), typeof(FadeGroup), typeof(PlayParticleEffects), typeof(PlayParticleOnEntry), typeof(HeroVibrationRegionBasic), typeof(TriggerEvent), typeof(WaterfallRegion) };
+    private static readonly HashSet<Type> yesOrNo = new() { typeof(PlayMakerUnity2DProxy), typeof(HeroDetect), typeof(GrimmEnemyRange), typeof(EnemyWakeRegion), typeof(RegionSetAudio), typeof(RainVibrationRegion), typeof(SceneryTriggerCircle), typeof(TriggerActivateComponent), typeof(GradeTrigger), typeof(Remasker), typeof(ActivationRange), typeof(FadeGroup), typeof(PlayParticleEffects), typeof(PlayParticleOnEntry), typeof(HeroVibrationRegionBasic), typeof(TriggerEvent), typeof(WaterfallRegion) };
 
     [HarmonyPatch]
     private static class ScriptTouchPatch {
@@ -654,6 +760,18 @@ public static class Routing {
         private static void Finalizer(Scope __state) => Back(__state);
     }
 
+    /// Places that are watched by a machine somewhere else tell it through these.
+    [HarmonyPatch]
+    private static class ProxyTouchPatch {
+        private static IEnumerable<MethodBase> TargetMethods() => new[] { "Enter", "Stay", "Exit" }.Select(n => (MethodBase) AccessTools.Method(typeof(Fsm).Assembly.GetType("PlayMakerTrigger" + n + "2D"), "OnTrigger" + n + "2D"));
+        private static bool Prefix(MonoBehaviour __instance, Collider2D __0, MethodBase __originalMethod, out Scope __state) {
+            __state = default;
+            if (!Coop.Joined || Coop.Of(__instance.transform) != null || OwnerOf(__instance.transform) != null) return true;
+            return Touch(__instance, __0, __originalMethod.Name == "OnTriggerEnter2D", __originalMethod.Name == "OnTriggerExit2D", out __state);
+        }
+        private static void Finalizer(Scope __state) => Back(__state);
+    }
+
     // ---- the Hornets' own parts ------------------------------------------------------------
 
     [HarmonyPatch]
@@ -688,7 +806,7 @@ public static class Routing {
             if (type.DeclaringType == typeof(HeroController)) {
                 if (!self.TryGetValue(type, out var f)) self[type] = f = AccessTools.Field(type, "<>4__this");
                 if (f?.GetValue(routine) is not HeroController h || Coop.Of(h) is not { } s) return;
-                routine = Coop.Wrap(s, type.Name.StartsWith("<Die>") && Rules.DiesAlone(s) ? Rules.DieAlone(s) : routine);
+                routine = Coop.Wrap(s, type.Name.StartsWith("<Die>") && (Rules.DiesAlone(s) || Rules.Ending(s)) ? Rules.DieAlone(s) : routine);
             } else if (type.DeclaringType == typeof(BouncePod) || type.DeclaringType == typeof(BounceShared) || type.DeclaringType == typeof(BounceBalloon)) {
                 // Pulling somebody onto a flower or balloon goes on being about them, not about player 1.
                 if (!self.TryGetValue(type, out var f)) self[type] = f = AccessTools.Field(type, "hc");
@@ -698,7 +816,7 @@ public static class Routing {
             } else if (__instance != null && type.Assembly == typeof(HeroController).Assembly && __instance is not (GameManager or UIManager or CameraController or InputHandler)) {
                 // What somebody has set off goes on being about them.
                 var s = Whose(__instance, false, out bool part);
-                if (s == null && Toucher != null) s = Toucher;
+                s ??= Toucher ?? (Sender >= 0 && Sender < Coop.Slots.Count ? Coop.Slots[Sender] : null) ?? (striker != null && Coop.Slots.Contains(striker) ? striker : null) ?? (Running != null ? Coop.Current : null);
                 if (s == null || s.Hero == null) return;
                 routine = Coop.Wrap(s, routine, part);
             }
@@ -749,7 +867,7 @@ public static class Routing {
             if (__originalMethod.Name == "RegainControl" || Gone(s.Talker)) s.Talker = null; // whoever sets off on a journey is still held by the last room when the next one takes over
             if (__originalMethod.Name == "RegainControl") return;
             if (Running != null) s.Talker ??= Running;
-            else if (InteractManager.BlockingInteractable is { } i && i != null && Scripts.Engaged == s) s.Talker ??= i;
+            else if (Scripts.Blocking is { } i && i != null && Scripts.Engaged == s) s.Talker ??= i;
         }
     }
 
@@ -771,6 +889,38 @@ public static class Routing {
             if (s is { State: Presence.Active }) Coop.As(s, s.Hero.StartAnimationControl);
             t.Finish();
         }
+        for (int i = poses.Count - 1; i >= 0; i--) {
+            var (p, clip) = poses[i];
+            bool over = p.sprite == null || !p.Active || p.Fsm?.GameObject == null;
+            if (!over && p.sprite.CurrentClip == clip && p.sprite.Playing) continue;
+            poses.RemoveAt(i);
+            if (over) continue;
+            p.Fsm.Event(p.AnimationCompleteEvent);
+            p.Finish();
+        }
+    }
+    /// The same with any other movement of theirs. The game has made a second version of this step that does it by itself, but still uses the first in many places.
+    private static readonly List<(Tk2dPlayAnimationWait, tk2dSpriteAnimationClip)> poses = new();
+    [HarmonyPatch(typeof(Tk2dPlayAnimationWait), nameof(Tk2dPlayAnimationWait.OnEnter))]
+    private static class PosePatch {
+        private static void Postfix(Tk2dPlayAnimationWait __instance) {
+            if (Coop.Joined && __instance.sprite != null && !__instance.Finished && Coop.Slots.Exists(s => s.Hero != null && s.Hero.gameObject == __instance.sprite.gameObject)) poses.Add((__instance, __instance.sprite.CurrentClip));
+        }
+    }
+
+    /// This step, which takes control of Hornet and gives it back in a hundred places, goes on using the first one it has ever seen.
+    [HarmonyPatch(typeof(HeroControllerMethods), nameof(HeroControllerMethods.OnEnter))]
+    private static class MethodsPatch { private static void Prefix(HeroControllerMethods __instance) { if (Coop.Joined && Coop.Current?.Hero is { } h && h != null) __instance.heroController = h; } }
+
+    /// What comes after a movement of a Hornet's is about her.
+    [HarmonyPatch(typeof(tk2dSpriteAnimator), nameof(tk2dSpriteAnimator.UpdateAnimation))]
+    private static class MovedPatch {
+        private static void Prefix(tk2dSpriteAnimator __instance, out Scope __state) {
+            __state = default;
+            if (!Coop.Joined) return;
+            foreach (var s in Coop.Slots) if (s.Index != Coop.Cur && s.Hero != null && s.Hero.gameObject == __instance.gameObject) { __state = Save(); Coop.Use(s.Index); return; }
+        }
+        private static void Finalizer(Scope __state) => Back(__state);
     }
 
     // ---- things that fly about ---------------------------------------------------------------
