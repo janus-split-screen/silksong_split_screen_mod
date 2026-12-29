@@ -58,7 +58,8 @@ public class Slot {
     public int Index; // position in Coop.Slots
     public int Id;    // which player this is: keeps their number and colour when somebody else leaves
     public InputDevice Pad;
-    public bool PadLost;
+    public bool PadLost, PadPause; // nobody has the chance to pause for them yet
+    public bool Under; // has fallen into something and isn't back yet
     public HeroActions Actions;
     public HeroController Hero;
     public Presence State;
@@ -251,7 +252,7 @@ public static class Coop {
         s.Vitals.AtBench = s.Vitals.Invincible = s.Vitals.DisablePause = false;
         s.Actions = Controls.Build(s.Pad);
         Slots.Add(s);
-        Routing.Adopt(hero);
+        Routing.Adopt(hero); Places.Arrived();
         Use(s.Index);
         HeroController._instance = null; // or it would think it's a duplicate
     }
@@ -261,6 +262,7 @@ public static class Coop {
         Use(0);
         Left[s.Id] = s.Vitals;
         s.State = Presence.Following;
+        Rules.Surface(s);
         Routing.Forget(s);
         Scripts.Forget(s.Hero, Slots[0].Hero);
         Slots.Remove(s);
@@ -304,7 +306,7 @@ public static class Coop {
         if (!Joined) return;
         if (gm.GameState == GameState.MAIN_MENU || Slots[0].Hero == null && HeroController.UnsafeInstance == null) { LeaveAll(); return; }
         if (Slots[0].Hero == null) Slots[0].Hero = HeroController.UnsafeInstance;
-        Rules.Tick(); Regions.Tick();
+        Rules.Tick(); Regions.Tick(); Places.Tick();
     }
 
 }

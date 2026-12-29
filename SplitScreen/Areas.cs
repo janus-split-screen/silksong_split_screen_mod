@@ -14,7 +14,8 @@ public static class Areas {
 
     private static bool Shared(string name, string fsm) =>
         fsm == "Damage Hero" && name.StartsWith("Coal Region") || fsm == "Lift Damage" && name.StartsWith("Lift Damage Range") ||
-        fsm == "Control" && name.StartsWith("Abyss Tendril Hero Damager") || fsm == "abyss_water_cursed_control";
+        fsm == "Control" && name.StartsWith("Abyss Tendril Hero Damager") || fsm == "abyss_water_cursed_control" ||
+        fsm == "Spa Region" || fsm == "Enviro Region";
 
     /// The water is only worth copying once it is cursed. Before that it is ordinary water to swim in.
     private static bool Ready(Area a) => a.Fsm != "abyss_water_cursed_control" || a.Original.transform.Find("Cursed Damage Collider") is { gameObject.activeSelf: true };
@@ -48,7 +49,7 @@ public static class Areas {
 
     /// From now on this one is about them, and the others pass through it.
     private static void Give(GameObject area, string fsm, Slot to) {
-        foreach (var p in area.GetComponents<PlayMakerFSM>()) if (p.FsmName == fsm) Routing.Only(p.Fsm, to);
+        foreach (var p in area.GetComponents<PlayMakerFSM>()) if (p.FsmName == fsm || fsm == "Spa Region") Routing.Only(p.Fsm, to);
         foreach (var c in area.GetComponentsInChildren<Collider2D>()) {
             if (!c.isActiveAndEnabled) continue;
             foreach (var s in Coop.Slots) {

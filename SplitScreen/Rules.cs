@@ -151,6 +151,7 @@ public static class Rules {
         });
         s.Safe = at; s.HasSafe = true;
         Trail(s).Clear();
+        Surface(s);
     }
 
     private static void Revive(float part) {
@@ -393,6 +394,8 @@ public static class Rules {
         // The room doesn't begin anew: what waits for that has to hear that it can go on.
         yield return new WaitForSeconds(0.65f);
         Reload(); Routing.Sated();
+        // Cogs stand still until whoever they have caught is back.
+        foreach (var c in UnityEngine.Object.FindObjectsByType<CogMultiHitter>(FindObjectsSortMode.None)) if (c.damagingHc == h && h != null) c.OnHeroHazardRespawn();
     }
 
     /// The game announces it when Hornet comes back from spikes and the like. Grinders, gates and flies wait for it.
@@ -475,12 +478,25 @@ public static class Rules {
     }
 
     /// Spikes and acid: back to safe ground, while the others play on.
+    private static bool Between(List<GameObject> walls, Slot a, Slot b) => walls != null && System.Array.Exists(Physics2D.LinecastAll(a.Hero.transform.position, b.Hero.transform.position, 1 << 8), h => walls.Exists(w => h.collider.transform.IsChildOf(w.transform)));
+
+    /// Rising lava and the like stop when somebody falls in, until they are back.
+    public static void Surface(Slot s) {
+        if (!s.Under) return;
+        s.Under = false;
+        int was = Routing.Sender; Routing.Sender = -1;
+        try { EventRegister.SendEvent(EventRegisterEvents.HazardRespawnReset); } finally { Routing.Sender = was; }
+    }
+    [HarmonyPatch(typeof(HeroController), nameof(HeroController.HazardRespawnReset))]
+    private static class SurfacePatch { private static void Postfix(HeroController __instance) { if (Coop.Of(__instance) is { } s) s.Under = false; } }
+
     public static IEnumerator HazardAlone(Slot s) {
+        s.Under = true;
         yield return new WaitForSeconds(0.35f);
         { int was = Routing.Sender; Routing.Sender = -1; try { EventRegister.SendEvent(EventRegisterEvents.HazardFade); } finally { Routing.Sender = was; } }
         yield return new WaitForSeconds(0.35f);
         Reload();
-        if (s.State != Presence.Active) yield break;
+        if (s.State != Presence.Active) { Surface(s); yield break; }
         // The old place may be gone, or no longer safe: then back to somebody who stands well.
         s.Sinks = Time.time - s.SankAt < 5f ? s.Sinks + 1 : 0; s.SankAt = Time.time;
         if ((s.Sinks > 0 || !Floor(s.Hazard)) && Firm(s) is { } mate) {
@@ -632,7 +648,7 @@ public static class Rules {
     }
 
     /// Gates shut for a fight: nobody stays outside.
-    public static void GatesClose(Slot climber = null) {
+    public static void GatesClose(Slot climber = null, List<GameObject> walls = null) {
         if (Time.time - gates < 2f) return;
         gates = Time.time;
         var by = climber ?? Fighter();
@@ -641,7 +657,7 @@ public static class Rules {
         float level = by.Hero.transform.position.y;
         bool walled = climber == null && Fenced(by, level); // the floors of a tower that shut below them
         foreach (var s in Coop.Slots) {
-            if (s == by || s.Hero == null || climber == null && Fenced(s, level) || climber != null && s.Hero.transform.position.y > level - 1.5f || climber == null && !walled && Vector2.Distance(s.Hero.transform.position, by.Hero.transform.position) < 10f && s.State != Presence.Waiting) continue;
+            if (s == by || s.Hero == null || climber == null && Fenced(s, level) || climber != null && s.Hero.transform.position.y > level - 1.5f || climber == null && !walled && Vector2.Distance(s.Hero.transform.position, by.Hero.transform.position) < 10f && s.State != Presence.Waiting && !Between(walls, s, by)) continue;
             Vector2 to = by.HasSafe && Vector2.Distance(by.Safe, by.Hero.transform.position) < 8f && (!walled || Fenced(by, level)) ? by.Safe : by.Hero.transform.position;
             if (s.State == Presence.Dead) { if (Helpable) { s.Hero.transform.position = new Vector3(to.x, to.y, s.Hero.transform.position.z); s.Safe = to; } }
             else if (Living(s) && Time.time - gathered > 10f) { Appear(s, to); Views.StartAt(s, by); }
