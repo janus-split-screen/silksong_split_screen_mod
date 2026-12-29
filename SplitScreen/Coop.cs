@@ -368,7 +368,7 @@ public static class Look {
             if (c == null) return;
             string n = c.name; // "Hornet Boss Cln" is somebody else
             bool part = shared.Contains(n);
-            if (!part && (!(n == "Knight" || n.StartsWith("Hornet")) || n.Contains("CrestWeapon") || n.Contains("Boss"))) return;
+            if (!part && !(n == "Crest Get Cln" && __instance.name.Contains("Hornet")) && (!(n == "Knight" || n.StartsWith("Hornet")) || n.Contains("CrestWeapon") || n.Contains("Boss"))) return;
             if (__instance.GetComponent<HeroController>() == null && __instance.TryGetComponent<Renderer>(out var r)) doubles.Add(new Double { Renderer = r, Shared = part ? __instance : null });
         }
     }

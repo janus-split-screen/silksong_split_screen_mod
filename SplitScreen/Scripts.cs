@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using HutongGames.PlayMaker;
 using InControl;
@@ -352,6 +353,27 @@ public static class Scripts {
     /// Being hit ends a conversation, but only one's own.
     [HarmonyPatch(typeof(InteractManager), "OnHeroInterrupted")]
     private static class InterruptPatch { private static bool Prefix() => !Coop.Joined || Engaged == null || (Routing.Sender >= 0 ? Routing.Sender : Coop.Cur) == Engaged.Index; }
+
+    // ---- effects that hang on somebody ---------------------------------------------------------
+
+    /// Effects like the ring of the Warding Bell look for "the" Hornet once, and are used again and again after that.
+    /// They belong to whoever has set them off this time.
+    [HarmonyPatch(typeof(FollowTransform))]
+    private static class FollowPatch {
+        private static readonly ConditionalWeakTable<FollowTransform, Slot> by = new();
+        [HarmonyPrefix, HarmonyPatch("OnEnable"), HarmonyPriority(Priority.First)]
+        private static void Begin(FollowTransform __instance) {
+            if (!Coop.Joined || !__instance.useHero || Coop.Current is not { Hero: not null } s) return;
+            by.Remove(__instance); by.Add(__instance, s);
+            if (__instance.target != null && Coop.Of(__instance.target) != null) __instance.target = s.Hero.transform;
+        }
+        [HarmonyPostfix, HarmonyPatch("UpdateInitialValues")]
+        private static void Look(FollowTransform __instance) {
+            if (!Coop.Joined || !__instance.useHero || !by.TryGetValue(__instance, out var s) || s.Hero == null || !Coop.Slots.Contains(s) || __instance.target == s.Hero.transform) return;
+            if (__instance.target != null) __instance.Offset += __instance.keepOffset ? __instance.target.position - s.Hero.transform.position : Vector3.zero;
+            __instance.target = s.Hero.transform;
+        }
+    }
 
     // ---- water -------------------------------------------------------------------------------
 
