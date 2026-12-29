@@ -746,9 +746,30 @@ public static class Routing {
         private static IEnumerable<MethodBase> TargetMethods() => new[] { "RelinquishControl", "RelinquishControlNotVelocity", "RegainControl" }.Select(n => (MethodBase) AccessTools.Method(typeof(HeroController), n));
         private static void Postfix(HeroController __instance, MethodBase __originalMethod) {
             if (!Coop.Joined || Coop.Of(__instance) is not { } s) return;
-            if (__originalMethod.Name == "RegainControl") s.Talker = null;
-            else if (Running != null) s.Talker ??= Running;
+            if (__originalMethod.Name == "RegainControl" || Gone(s.Talker)) s.Talker = null; // whoever sets off on a journey is still held by the last room when the next one takes over
+            if (__originalMethod.Name == "RegainControl") return;
+            if (Running != null) s.Talker ??= Running;
             else if (InteractManager.BlockingInteractable is { } i && i != null && Scripts.Engaged == s) s.Talker ??= i;
+        }
+    }
+
+    private static bool Gone(object talker) => talker is UnityEngine.Object o && o == null || talker is Fsm f && f.GameObject == null;
+
+    /// Scenes wait until a Hornet has turned round. Who dies or is struck meanwhile never ends the turn, and the scene would wait for good.
+    private static readonly List<HeroTurnToFace> turns = new();
+    [HarmonyPatch(typeof(HeroTurnToFace), nameof(HeroTurnToFace.OnEnter))]
+    private static class TurnPatch { private static void Postfix(HeroTurnToFace __instance) { if (Coop.Joined && __instance.heroAnimator != null) turns.Add(__instance); } }
+    public static void Unturn() {
+        for (int i = turns.Count - 1; i >= 0; i--) {
+            var t = turns[i];
+            bool over = t.heroAnimator == null || !t.Active || t.Fsm?.GameObject == null;
+            if (!over && t.heroAnimator.IsPlaying("TurnWalk")) continue;
+            turns.RemoveAt(i);
+            if (over) continue;
+            var s = Coop.Of(t.hc);
+            t.OnExit();
+            if (s is { State: Presence.Active }) Coop.As(s, s.Hero.StartAnimationControl);
+            t.Finish();
         }
     }
 

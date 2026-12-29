@@ -67,6 +67,8 @@ public static class Controls {
         if (first != null && !KeyboardOnly) yield return first;
         foreach (var s in Coop.Slots) if (s.Index > 0 && s.Pad != null && s.Pad.IsAttached) yield return s.Pad;
     }
+    /// What this player holds, or null if that is the keyboard.
+    public static InputDevice PadOf(Slot s) { var d = s.Index > 0 ? s.Pad : KeyboardOnly ? null : first; return d is { IsAttached: true } ? d : null; }
     public static InputDevice FindFree() { foreach (var d in InputManager.Devices) if (Free(d)) return d; return null; }
 
     public static List<InputDevice> InOrder() { var all = new List<InputDevice>(); foreach (var d in InputManager.Devices) if (d.IsAttached) all.Add(d); return all; }

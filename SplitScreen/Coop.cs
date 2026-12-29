@@ -86,7 +86,11 @@ public class Slot {
     // Owned by Views.
     public Vector2 Focus, Cam, Vel, View, Lag, Site, Aim;
     public float Dim; // their part of the screen goes dark, as after spikes
-    public float Look;
+    public float Look, Ahead; // which way they look, and face
+    public Vector2 LagVel, Step, Ease, EaseVel; // Step: how far their view has moved this frame. Ease: what a change of the camera rules still has to make up for
+    public Vector4? Rules; public float Ruled; // the limits of their camera, and for how long there have been any
+    public float Deaf; // how much farther away than they are everything sounds, while they aren't playing
+    public Vector2 Heard; // the middle of what they last saw while they were
     public int Mask, Group;
     public bool HasAim;
     public float Weight = 1f, Outside, Secret = 1f;

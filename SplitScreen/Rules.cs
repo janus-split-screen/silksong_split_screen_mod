@@ -83,15 +83,17 @@ public static class Rules {
     /// Those who came through an exit behind player 1, and are seen walking in behind them.
     private static readonly HashSet<Slot> walkers = new();
 
-    /// They can't be moved by the game yet, so they are shown doing what player 1 does, a step behind.
+    /// They can't be moved by the game yet, so they are shown doing what player 1 does, a step behind. The same on the way out, for those who were there.
     private static void WalkIn(Slot s, Slot lead) {
         var h = s.Hero; var first = lead.Hero;
-        bool shown = walkers.Contains(s) && lead.State == Presence.Active && first != null && first.isHeroInPosition && first.renderer.enabled && !first.cState.dead && !first.cState.hazardDeath
-            && gm.GameState is GameState.ENTERING_LEVEL or GameState.PLAYING;
+        bool leaving = gm.GameState == GameState.EXITING_LEVEL && h.renderer.enabled;
+        bool shown = walkers.Contains(s) && lead.State == Presence.Active && first != null && first.renderer.enabled && !first.cState.dead && !first.cState.hazardDeath
+            && (leaving || first.isHeroInPosition && gm.GameState is GameState.ENTERING_LEVEL or GameState.PLAYING);
         if (first != null) {
             var to = first.transform.position + (shown ? Vector3.right * ((first.cState.facingRight ? -1.1f : 1.1f) * s.Index) : Vector3.zero);
             // When player 1 turns round they cross to the other side on foot.
-            if (shown && h.renderer.enabled) to.x = Mathf.MoveTowards(h.transform.position.x, to.x, (Mathf.Abs(first.rb2d.linearVelocity.x) + 4f) * Time.deltaTime);
+            if (leaving && shown && Vector2.Distance(h.transform.position, to) < 8f) to = Vector3.MoveTowards(h.transform.position, to, (first.rb2d.linearVelocity.magnitude + 4f) * Time.deltaTime);
+            else if (shown && h.renderer.enabled) to.x = Mathf.MoveTowards(h.transform.position.x, to.x, (Mathf.Abs(first.rb2d.linearVelocity.x) + 4f) * Time.deltaTime);
             h.transform.position = to;
         }
         if (h.renderer.enabled != shown) h.renderer.enabled = shown;
@@ -274,11 +276,14 @@ public static class Rules {
         t.position = new Vector3(p.x, p.y, t.position.z);
     }
 
+    /// Back from where they wait: they stay there if they stand on the ground, and otherwise go to where they stood last.
     private static void GoBack(Slot s) {
-        var t = Trail(s); var at = s.HasSafe ? s.Safe : (Vector2) s.Hero.transform.position;
-        int k = t.FindLastIndex(p => Away(p, s.Exit) && Floored(s, p));
+        var t = Trail(s); var e = s.Exit; var at = s.HasSafe ? s.Safe : (Vector2) s.Hero.transform.position;
+        int k = t.FindLastIndex(p => Away(p, e) && Floored(s, p));
         if (k < 0) k = t.FindLastIndex(p => Floored(s, p));
-        if (k >= 0) at = t[k];
+        if (!e.Fight && !e.Floats && Floored(s, e.Stand)) at = e.Stand;
+        else if (k >= 0) at = t[k];
+        else if (s.HasSafe && Floored(s, s.Safe)) { } // they have only just come in, or back
         else if (Coop.Slots.Find(o => o != s && o.HasSafe && Floored(o, o.Safe)) is { } mate) at = mate.Safe;
         else Coop.As(s, () => at = PlayerData.instance.hazardRespawnLocation);
         Appear(s, at);
@@ -355,8 +360,11 @@ public static class Rules {
             foreach (var s in Coop.Slots) {
                 if (s == lead) continue;
                 if (wiped) Coop.As(s, () => { PlayerData.instance.health = 0; PlayerData.instance.silk = 0; s.Back = 1f; });
+                bool there = s.Hero != null && s.Hero.renderer.enabled && lead.Hero != null && Vector2.Distance(s.Hero.transform.position, lead.Hero.transform.position) < 8f;
                 Hide(s);
-                if (!wiped && !s.Fallen && s.Health > 0) walkers.Add(s);
+                if (wiped || s.Fallen || s.Health <= 0) continue;
+                walkers.Add(s);
+                if (there) s.Hero.renderer.enabled = true; // seen leaving
             }
             quiet.Clear();
             Coop.Use(0);
@@ -706,6 +714,7 @@ public static class Rules {
             s.Hero.lookDelayTimer = 0f; s.Hero.cState.lookingUp = s.Hero.cState.lookingUpAnim = false;
         }
         if (Coop.Playing) Routing.Unroar();
+        Routing.Unturn();
         bool grab = Time.time >= sample;
         if (grab) { sample = Time.time + 0.2f; if (Random.value < 0.05f) Routing.Clean(); }
         for (int i = 0; i < Coop.Slots.Count; i++) {
