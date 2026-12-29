@@ -910,6 +910,21 @@ public static class Routing {
             p.Finish();
         }
     }
+    /// Somebody has left the game while a scene waited for a movement of theirs, which will never end now.
+    public static void Excuse(Slot gone) {
+        var body = gone.Hero.GetComponent<tk2dSpriteAnimator>();
+        foreach (var p in PlayMakerFSM.FsmList.ToArray()) {
+            if (p == null || p.Fsm?.ActiveState is not { } state || p.transform.IsChildOf(gone.Hero.transform) || state.Actions == null) continue;
+            foreach (var a in state.Actions.ToArray()) {
+                if (p.Fsm.ActiveState != state) break;
+                if (a == null || !a.Active || a.Finished) continue;
+                var fields = AccessTools.GetDeclaredFields(a.GetType());
+                if (!fields.Exists(f => f.FieldType == typeof(tk2dSpriteAnimator) && ReferenceEquals(f.GetValue(a), body))) continue;
+                foreach (var f in fields) if (f.FieldType == typeof(FsmEvent) && f.GetValue(a) is FsmEvent e && p.Fsm.ActiveState == state) p.Fsm.Event(e);
+                a.Finish();
+            }
+        }
+    }
     /// The same with any other movement of theirs. The game has made a second version of this step that does it by itself, but still uses the first in many places.
     private static readonly List<(Tk2dPlayAnimationWait, tk2dSpriteAnimationClip)> poses = new();
     [HarmonyPatch(typeof(Tk2dPlayAnimationWait), nameof(Tk2dPlayAnimationWait.OnEnter))]

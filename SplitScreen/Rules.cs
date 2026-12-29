@@ -47,11 +47,15 @@ public static class Rules {
             h.IgnoreInput();
             h.rb2d.linearVelocity = Vector2.zero;
             h.rb2d.simulated = false;
+            Box(h, false);
             PlayerData.instance.isInvincible = true;
             s.Talker = null; s.Locks.Clear();
             Rinse(h);
         });
     }
+
+    /// The part of a Hornet that gets hurt and caught has a body of its own, so it stays solid to traps unless it is switched off too.
+    private static void Box(HeroController h, bool on) { if (h.heroBox.TryGetComponent(out Collider2D c)) c.enabled = on; }
 
     /// The deep sea's salt shakes the screen and the controller until it is washed off. The game does that when it puts them
     /// back, which somebody who is down or off the stage never is.
@@ -129,6 +133,7 @@ public static class Rules {
             h.hazardInvulnRoutine = null; h.takeDamageCoroutine = null;
             h.SetHeroParent(null);
             h.rb2d.simulated = true; h.rb2d.isKinematic = false;
+            Box(h, true);
             h.transform.position = new Vector3(at.x, at.y, 0.004f);
             h.transform.rotation = Quaternion.identity;
             h.gameObject.layer = 9; h.heroBox.HeroBoxNormal(); HeroBox.Inactive = false;
@@ -139,6 +144,8 @@ public static class Rules {
             h.exitedSuperDashing = h.exitedQuake = h.exitedSprinting = h.exitedSwimming = h.enterWithoutInput = false; // or they would wait for the rest of a sprint, without control
             h.SetLockStates(HeroLockStates.None);
             h.invPulse.StopInvulnerablePulse();
+            // What the game clears on leaving a room, it only clears for player 1.
+            h.cState.ClearInvulnerabilitySources(); h.inputBlockers.Clear(); h.IsStunned = h.BlockSceneTransition = false;
             h.sceneEntryGate = null;
             h.controlReqlinquished = true; h.isHeroInPosition = true;
             h.RegainControl();

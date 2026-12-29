@@ -268,6 +268,7 @@ public static class Coop {
         Scripts.Forget(s.Hero, Slots[0].Hero);
         Slots.Remove(s);
         for (int i = 0; i < Slots.Count; i++) Slots[i].Index = i;
+        if (s.Hero != null) Routing.Excuse(s);
         if (s.Hero != null) UnityEngine.Object.Destroy(s.Hero.gameObject);
         s.Actions?.Destroy();
         Plugin.Log.LogInfo($"Player {s.Id + 1} left");

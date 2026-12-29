@@ -151,6 +151,23 @@ public static class Places {
         }
     }
 
+    /// A belt knows one rider. Whoever steps off has to be let go of, and another one who stays on it takes their place.
+    [HarmonyPatch(typeof(ConveyorBelt), "OnCollisionExit2D")]
+    private static class BeltPatch {
+        private static readonly FieldInfo boarded = AccessTools.Field(typeof(ConveyorBelt), "CapturedHero");
+        private static void Prefix(ConveyorBelt __instance, Collision2D collision) {
+            if (!Coop.Joined || collision.gameObject.GetComponent<HeroController>() is not { } h) return;
+            __instance.hc = h; __instance.hcConveyorMove = h.GetComponent<ConveyorMovementHero>();
+        }
+        private static void Postfix(ConveyorBelt __instance, Collision2D collision) {
+            if (!Coop.Joined || __instance.hc != null || collision.gameObject.GetComponent<HeroController>() is not { } gone) return;
+            var here = __instance.GetComponents<Collider2D>();
+            if (Coop.Slots.Find(s => s.Alive && s.Hero != gone && here.Any(c => c.IsTouching(s.Hero.col2d))) is not { } on) return;
+            __instance.hc = on.Hero; __instance.hcConveyorMove = on.Hero.GetComponent<ConveyorMovementHero>();
+            (boarded.GetValue(__instance) as System.Action<HeroController>)?.Invoke(on.Hero);
+        }
+    }
+
     /// The light of a place is on the whole screen. It stays while anybody is there.
     private static bool closing;
     [HarmonyPatch(typeof(SceneAppearanceRegion), "OnDisable")]
