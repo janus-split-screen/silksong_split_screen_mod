@@ -59,7 +59,7 @@ public class Slot {
     public int Id;    // which player this is: keeps their number and colour when somebody else leaves
     public InputDevice Pad;
     public bool PadLost, PadPause; // nobody has the chance to pause for them yet
-    public bool Under; // has fallen into something and isn't back yet
+    public bool InHazard; // has fallen into something and isn't back yet
     public HeroActions Actions;
     public HeroController Hero;
     public Presence State;

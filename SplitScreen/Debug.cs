@@ -14,7 +14,7 @@ public class DebugMenu : MonoBehaviour {
     private const float W = 1240f, H = 1000f, Side = 350f, Wide = W - Side - 70f;
     private static bool open;
     private string status = "", search = "", area, room;
-    private Vector2 tests, zones, found, equipment;
+    private Vector2 tests, fights, zones, found, equipment;
     private int page;
     private GUIStyle box, hint;
     private Dictionary<string, SceneTeleportMap.SceneInfo> rooms;
@@ -59,6 +59,100 @@ public class DebugMenu : MonoBehaviour {
         ("Door exits", "The same with doors.", () => Go("Belltown", "left1")),
         ("Camera: platforms", "Split up, jump, look up and down.", () => Go("Tut_02", "right1")),
         ("Vibration: things to break", "Only the controller of whoever hits should vibrate.", () => Go("Bone_01", "left2")),
+
+        // From the search of all scenes. "Hurt", "One mask" and "Down" on the left are what most of them need.
+        ("Dustroach: caught while the other one is hurt", "Softlock. Let one catch a player and click Hurt for the other one meanwhile. The caught one should be thrown and visible.", () => Go("Dust_01", "left1")),
+        ("Cannon: shot while the other one is hurt", "Softlock. Climb into a cannon, fire, and click Hurt for the other one during the flight.", () => Go("Bay_Fort_06", "right3")),
+        ("Trail: kneeling while the other one is hurt", "Softlock. Kneel at the trail and click Hurt for the other one at once. Takes on Gurr's quest: changes your save.", () => Fight("Bone_East_24", "left1", "q:Ant Trapper;+blackThreadWorld")),
+        ("Barnacle: eaten with one mask", "Softlock. One mask, get caught, don't struggle. The Barnacle should let go, and whoever is helped up should be visible. Also with the other one standing nearer to it.", () => Go("Aqueduct_01", "left1")),
+        ("Blue Angel: the lens kills somebody", "Softlock. One mask, get caught by the lens. The fight should go on for the other one. Changes your save.", () => Fight("Bay_Cave_10", "left1", "defeatedBlueAngel;encounteredBlueAngel")),
+        ("Coral Tower: somebody dies above", "Softlock. One goes down in the last arena while the other one is still in the shaft below.", () => Fight("Memory_Coral_Tower", "door_wakeInMemory", "defeatedCoralKing;encounteredCoralKing")),
+        ("Fight: leaving while one waits", "Softlock. One waits at the fight, then remove the other one in the pause menu. Whoever waited should be able to move and fight.", () => Fight("Greymoor_04", "left3", "")),
+        ("Paying: dead while paying", "Softlock. Pay at the machine and click Down meanwhile. The other one should be able to use it.", () => Fight("Coral_02", "right1", "")),
+        ("Bench: resting while the other one is hurt", "Whoever rests stays seated. The other one can pause, open the inventory and use doors.", () => Go("Bone_04", "left1")),
+        ("Garmond: talking while the other one is hurt", "Softlock. Talk to Garmond and click Hurt for the other one before the last page. Changes your save.", () => Fight("Dust_05", "right1", "+garmondInDust05;garmondSeenInDust05;visitedCitadel;blackThreadWorld")),
+        ("Lift: called with somebody inside", "One rides up and stays inside, the other one steps on the plate below: they shouldn't be carried along.", () => Go("Shellwood_02", "right1")),
+        ("Moving platforms: one gets off", "Both on a platform, one jumps off: they shouldn't move with it any more.", () => Go("Under_02", "left1")),
+        ("Raised platforms", "Raise one with both on it. It comes down for whoever is lowest.", () => Go("Memory_Silk_Heart_LaceTower", "door_wakeOnGround")),
+        ("Small platforms", "Everybody can stand on them and jump through from below.", () => Go("Bone_East_09", "left2")),
+        ("Plates: one hops off", "Both on a plate, one hops off: it stays pressed.", () => Go("Bone_16", "right1")),
+        ("Weaver lift", "One steps on, the other one joins, the first one leaves: it takes whoever is on the plate.", () => Go("Weave_02", "left2")),
+        ("Grinder", "Get caught: it should start again afterwards.", () => Go("Under_23", "right1")),
+        ("Cog on a rail", "Die against it with one mask: it should go on moving.", () => Go("Cog_04", "left2")),
+        ("Lava challenge", "Teleport or remove somebody who has fallen in: the lava should go on rising.", () => Go("Bone_East_LavaChallenge", "left1")),
+        ("Mite Trap: the wrong one is caught", "One stands beside it, the other one steps in: it holds whoever stepped in.", () => Fight("Greymoor_16", "left1", "blackThreadWorld")),
+        ("Song: played beside somebody idle", "One stands on the thread, the other one plays further away: it answers whoever plays.", () => Go("Dust_11", "bot1")),
+        ("Spa", "Both hurt, both in the water: both are healed.", () => Go("Song_10", "left1")),
+        ("Thread spinner", "Its silk goes to whoever strikes it.", () => Fight("Song_03", "bot1", "")),
+        ("Blue health", "The blue mask goes to whoever kills the flyer from the cocoon.", () => Fight("Crawl_03", "left1", "+blackThreadWorld")),
+        ("Maggots and water", "The waterfall washes everybody in it.", () => Go("Hang_01", "right1")),
+        ("Race", "Only the racer's rings count, not those the other one runs through.", () => Go("Sprintmaster_Cave", "left1")),
+        ("Music and sounds of places", "Both go in, both come out, one after the other: the music ends when the last one leaves.", () => Go("Greymoor_03", "left1")),
+        ("Boss walls: somebody outside", "One starts the fight, the other one stays at the edge: they are fetched before the walls shut. Changes your save.", () => Fight("Clover_19", "left1", "defeatedWhiteCloverstag;encounteredWhiteCloverstag")),
+    };
+
+    /// Name, room, entrance, and what the save has to say so that they are there: a field to clear, +a field to set, q: a quest
+    /// to take on, or c: one to have done. Without a room it is a heading.
+    private static readonly (string Name, string Scene, string Gate, string Save)[] bosses = {
+        ("Act 1", null, null, null),
+        ("Moss Mother", "Tut_03", "top1", "defeatedMossMother;encounteredMossMother;blackThreadWorld"),
+        ("Bell Beast", "Bone_05", "left1", "defeatedBellBeast;encounteredBellBeast"),
+        ("Skull Tyrant", "Bone_15", "bot1", "skullKingDefeated;skullKingDefeatedBlackThreaded;skullKingKilled;skullKingAwake"),
+        ("Skull Tyrant in Bone Bottom", "Bonetown", "right2", "skullKingKilled;+skullKingWillInvade;blackThreadWorld"),
+        ("Lace, Deep Docks", "Bone_East_12", "bot1", "defeatedLace1;encounteredLace1;encounteredLace1Grotto;laceLeftDocks;visitedCitadel"),
+        ("Fourth Chorus", "Bone_East_08", "right1", "defeatedSongGolem;encounteredSongGolem;+hasBrolly"),
+        ("Signis and Gron", "Dock_09", "left1", "defeatedDockForemen;encounteredDockForemen"),
+        ("Savage Beastfly", "Ant_19", "left1", "defeatedBoneFlyerGiant"),
+        ("Savage Beastfly, Far Fields", "Bone_East_08", "right1", "defeatedBoneFlyerGiantGolemScene;+defeatedSongGolem;q:Beastfly Hunt"),
+        ("Moorwing", "Greymoor_08", "top1", "defeatedVampireGnatBoss;encounteredVampireGnatBoss;visitedBellhart;visitedCitadel"),
+        ("Widow", "Belltown_Shrine", "right1", "spinnerDefeated;encounteredSpinner;blackThreadWorld"),
+        ("Sister Splinter", "Shellwood_18", "left1", "defeatedSplinterQueen;encounteredSplinterQueen"),
+        ("Moss Mothers", "Weave_03", "right1", "defeatedMossEvolver"),
+        ("Great Conchflies", "Coral_11", "left1", "defeatedCoralDrillers;encounteredCoralDrillers;blackThreadWorld"),
+        ("Phantom", "Organ_01", "left1", "defeatedPhantom;encounteredPhantom"),
+        ("Last Judge", "Coral_Judge_Arena", "left1", "defeatedLastJudge;encounteredLastJudge;blackThreadWorld;visitedCitadel"),
+        ("Act 2", null, null, null),
+        ("Cogwork Dancers", "Cog_Dancers", "left1", "defeatedCogworkDancers;encounteredCogworkDancers;blackThreadWorld"),
+        ("Trobbio", "Library_13", "left1", "defeatedTrobbio;encounteredTrobbio;blackThreadWorld"),
+        ("The Unravelled", "Ward_02", "top1", "wardBossDefeated;wardBossEncountered;+wardBossHatchOpened;+collectedWardBossKey"),
+        ("Second Sentinel", "Hang_17b", "left1", "defeatedSongChevalierBoss;encounteredSongChevalierBoss;blackThreadWorld"),
+        ("High Halls gauntlet", "Hang_04", "left1", "hang04Battle;blackThreadWorld"),
+        ("Lace, the Cradle", "Song_Tower_01", "right1", "defeatedLaceTower;encounteredLaceTower;blackThreadWorld"),
+        ("Grand Mother Silk", "Cradle_03", "left2", "encounteredSilk;blackThreadWorld"),
+        ("First Sinner", "Slab_10b", "left1", "defeatedFirstWeaver;encounteredFirstWeaver;hasSilkBomb"),
+        ("Broodmother", "Slab_16b", "left1", "defeatedBroodMother"),
+        ("Disgraced Chef Lugoli", "Dust_Chef", "left1", "defeatedRoachkeeperChef"),
+        ("Father of the Flame", "Belltown_08", "right1", "defeatedWispPyreEffigy"),
+        ("Groal the Great", "Shadow_18", "left1", "DefeatedSwampShaman"),
+        ("Raging Conchfly", "Coral_27", "left1", "defeatedCoralDrillerSolo;encounteredCoralDrillerSolo"),
+        ("Voltvyrm", "Coral_29", "left1", "defeatedZapCoreEnemy"),
+        ("Crawfather", "Room_CrowCourt_02", "top1", "defeatedCrowCourt;encounteredCrowCourt"),
+        ("Act 3", null, null, null),
+        ("Bell Eater", "Bellway_Centipede_Arena", "top1", "+blackThreadWorld"),
+        ("Nyleth", "Shellwood_11b_Memory", "door_wakeInMemory", "defeatedFlowerQueen;encounteredFlowerQueen;+blackThreadWorld"),
+        ("Shrine Guardian Seth", "Shellwood_22", "right1", "defeatedSeth;encounteredSeth;+blackThreadWorld"),
+        ("Skarrsinger Karmelita", "Memory_Ant_Queen", "door_wakeInMemory", "defeatedAntQueen;+blackThreadWorld"),
+        ("Crust King Khann", "Memory_Coral_Tower", "door_wakeInMemory", "defeatedCoralKing;encounteredCoralKing;+blackThreadWorld"),
+        ("Clover Dancers", "Clover_10", "left1", "defeatedCloverDancers;encounteredCloverDancers;+blackThreadWorld"),
+        ("Palestag", "Clover_19", "left1", "defeatedWhiteCloverstag;encounteredWhiteCloverstag;+blackThreadWorld"),
+        ("Gurr the Outcast", "Bone_East_18b", "left1", "defeatedAntTrapper;encounteredAntTrapper;+blackThreadWorld;q:Ant Trapper"),
+        ("Pinstress", "Peak_07", "top1", "+blackThreadWorld;q:Pinstress Battle"),
+        ("Shakra", "Greymoor_08", "left2", "+defeatedVampireGnatBoss;blackThreadWorld;c:Shakra Final Quest"),
+        ("Tormented Trobbio", "Library_13", "left1", "defeatedTormentedTrobbio;encounteredTormentedTrobbio;+defeatedTrobbio;+blackThreadWorld;q:Tormented Trobbio"),
+        ("Watcher at the Edge", "Coral_39", "right1", "defeatedGreyWarrior;+blackThreadWorld"),
+        ("Lost Garmond", "Coral_33", "right1", "garmondBlackThreadDefeated;+blackThreadWorld;q:Garmond Black Threaded"),
+        ("Plasmified Zango", "Crawl_10", "right1", "BlueAssistantEnemyEncountered;+blackThreadWorld"),
+        ("Summoned Saviour", "Bone_Steel_Servant", "right1", "EncounteredSummonedSaviour;+blackThreadWorld;q:Steel Sentinel"),
+        ("Lost Lace", "Abyss_Cocoon", "door_entry", "EncounteredLostLace;+blackThreadWorld"),
+        ("Sea of Sorrow", null, null, null),
+        ("Pirates at the shore", "Bay_01", "left1", "defeatedBayTownAssault;+UnlockedBaySubmersible;+completedMemory_seafarer"),
+        ("Pirate boss, Treasure Island", "Bay_Treasure_Island", "door_arrive", "upgradedSeafarerCrest;bayPirateBossFinalEncountered"),
+        ("Blue Angel", "Bay_Cave_10", "left1", "defeatedBlueAngel;encounteredBlueAngel"),
+        ("Kelp pirates", "Bay_Cave_11", "left1", "defeatedKelpPirateCrew;encounteredKelpPirateCrew"),
+        ("Pirate hulk, fort", "Bay_Fort_08", "left1", "bayFort08_battleCompleted"),
+        ("Pirate hulk, armada", "Bay_Armada", "bot1", ""),
+        ("Huge gull", "Bay_Island_Pillars", "door_fastTravelExit", "defeatedBayGull;q:Giant Gull Hunt"),
+        ("Blue whale", "Bay_Island_Basement", "left2", "blueWhale_encountered;BaySubmersibleDidFirstTravel"),
     };
 
     private void Update() {
@@ -110,8 +204,9 @@ public class DebugMenu : MonoBehaviour {
         foreach (var s in Coop.Slots) {
             GUILayout.Label(Launch.Name(s.Id), Paint.Head, GUILayout.Height(40f));
             GUILayout.BeginHorizontal();
-            if (Button("Knock down", Paint.Button, (Side - 36f) / 2f)) Down(s);
-            if (Button("Hurt", Paint.Button, (Side - 36f) / 2f)) Routing.RunFor(s, () => { s.Hero.cState.invulnerable = false; s.Hero.TakeDamage(null, CollisionSide.left, 1, HazardType.ENEMY); });
+            if (Button("Down", Paint.Button, (Side - 40f) / 3f)) Down(s);
+            if (Button("One mask", Paint.Button, (Side - 40f) / 3f)) Health(s, 1);
+            if (Button("Hurt", Paint.Button, (Side - 40f) / 3f)) Routing.RunFor(s, () => { s.Hero.cState.invulnerable = false; s.Hero.TakeDamage(null, CollisionSide.left, 1, HazardType.ENEMY); });
             GUILayout.EndHorizontal();
         }
         GUI.enabled = true;
@@ -122,12 +217,12 @@ public class DebugMenu : MonoBehaviour {
 
     private void Content() {
         GUILayout.BeginHorizontal(GUILayout.Height(44f));
-        var pages = new[] { "Rooms", "Test places", "Abilities", "Equipment" };
+        var pages = new[] { "Rooms", "Bosses", "Test places", "Abilities", "Equipment" };
         for (int i = 0; i < pages.Length; i++) if (GUILayout.Button(pages[i], i == page ? Paint.Lit : Paint.Button, GUILayout.Width(Wide / pages.Length - 4f), GUILayout.Height(40f))) { page = i; GUI.FocusControl(null); }
         GUILayout.EndHorizontal();
         GUILayout.Space(10f);
         GUI.enabled = Ready;
-        if (page == 0) RoomPage(); else if (page == 1) TestPage(); else if (page == 2) AbilityPage(); else EquipmentPage();
+        if (page == 0) RoomPage(); else if (page == 1) BossPage(); else if (page == 2) TestPage(); else if (page == 3) AbilityPage(); else EquipmentPage();
         GUI.enabled = true;
     }
 
@@ -167,6 +262,20 @@ public class DebugMenu : MonoBehaviour {
             if (Button(title, Paint.Button, Wide - 30f)) go();
             GUILayout.Label(text, Paint.Small, GUILayout.Width(Wide - 30f));
             GUILayout.Space(10f);
+        }
+        GUILayout.EndScrollView();
+    }
+
+    private void BossPage() {
+        GUILayout.Label("The save is changed so that they are there again: use one you don't need.", Paint.Small, GUILayout.Height(26f));
+        if (!Ready) return;
+        bool late = PlayerData.instance.blackThreadWorld;
+        if (Button(late ? "The world of act 3: on" : "The world of act 3: off", late ? Paint.Lit : Paint.Button, 260f)) PlayerData.instance.blackThreadWorld = !late;
+        fights = GUILayout.BeginScrollView(fights);
+        for (int i = 0; i < bosses.Length;) {
+            GUILayout.Label(bosses[i++].Name, Paint.Head, GUILayout.Height(40f));
+            var group = bosses.Skip(i).TakeWhile(b => b.Scene != null).ToList(); i += group.Count;
+            Grid(group, 3, b => b.Name, _ => Paint.Button, b => Fight(b.Scene, b.Gate, b.Save));
         }
         GUILayout.EndScrollView();
     }
@@ -306,6 +415,30 @@ public class DebugMenu : MonoBehaviour {
         status = scene + " by " + gate; Plugin.Log.LogInfo("Debug: to " + status);
         Open(false);
         gm.BeginSceneTransition(new GameManager.SceneLoadInfo { SceneName = scene, EntryGateName = gate, HeroLeaveDirection = GatePosition.unknown, WaitForSceneTransitionCameraFade = true, Visualization = GameManager.SceneLoadVisualizations.Default });
+    }
+
+    /// There as if for the first time: the save says what it has to, and the room has forgotten what was done in it.
+    private void Fight(string scene, string gate, string save) {
+        if (!Ready) return;
+        var d = PlayerData.instance;
+        foreach (var x in save.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) {
+            if (x.StartsWith("q:")) QuestManager.GetQuest(x.Substring(2))?.BeginQuest(null, false);
+            else if (x.StartsWith("c:")) QuestManager.GetQuest(x.Substring(2))?.SilentlyComplete();
+            else d.SetBool(x.TrimStart('+'), x[0] == '+');
+        }
+        Go(scene, gate); StartCoroutine(Forget(scene));
+    }
+
+    /// The room we leave still writes down its state, and that can be the same one: so until the new one is loaded.
+    private static IEnumerator Forget(string scene) {
+        bool there = false;
+        void Loaded(UnityEngine.SceneManagement.Scene s, UnityEngine.SceneManagement.LoadSceneMode _) => there |= s.name == scene;
+        UnityEngine.SceneManagement.SceneManager.sceneLoaded += Loaded;
+        for (float t = 0f; !there && t < 30f; t += Time.unscaledDeltaTime) {
+            foreach (var name in SceneData.instance.persistentBools.scenes.Keys.Where(k => k == scene || k.StartsWith(scene + "_boss")).ToList()) SceneData.instance.persistentBools.scenes.Remove(name);
+            yield return null;
+        }
+        UnityEngine.SceneManagement.SceneManager.sceneLoaded -= Loaded;
     }
 
     private static readonly (string Name, string Field)[] abilities = {

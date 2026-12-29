@@ -501,16 +501,16 @@ public static class Rules {
 
     /// Rising lava and the like stop when somebody falls in, until they are back.
     public static void Surface(Slot s) {
-        if (!s.Under) return;
-        s.Under = false;
+        if (!s.InHazard) return;
+        s.InHazard = false;
         int was = Routing.Sender; Routing.Sender = -1;
         try { EventRegister.SendEvent(EventRegisterEvents.HazardRespawnReset); } finally { Routing.Sender = was; }
     }
     [HarmonyPatch(typeof(HeroController), nameof(HeroController.HazardRespawnReset))]
-    private static class SurfacePatch { private static void Postfix(HeroController __instance) { if (Coop.Of(__instance) is { } s) s.Under = false; } }
+    private static class SurfacePatch { private static void Postfix(HeroController __instance) { if (Coop.Of(__instance) is { } s) s.InHazard = false; } }
 
     public static IEnumerator HazardAlone(Slot s) {
-        s.Under = true;
+        s.InHazard = true;
         yield return new WaitForSeconds(0.35f);
         { int was = Routing.Sender; Routing.Sender = -1; try { EventRegister.SendEvent(EventRegisterEvents.HazardFade); } finally { Routing.Sender = was; } }
         yield return new WaitForSeconds(0.35f);
