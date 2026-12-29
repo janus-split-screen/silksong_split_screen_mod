@@ -373,7 +373,7 @@ public static class Rules {
                 s.Fallen = s.Brought = body; s.Back = body ? 0f : s.Back; s.Rest2 = 0f;
             }
             if (by != lead || lead.State != Presence.Active) {
-                if (wiped) { lead.State = Presence.Active; lead.Hero.rb2d.simulated = true; lead.Hero.cState.dead = true; } // only the dead are given new health
+                if (wiped) { lead.State = Presence.Active; lead.Hero.rb2d.simulated = true; Box(lead.Hero, true); lead.Hero.cState.dead = true; } // only the dead are given new health
                 else {
                     var right = by.Hero.cState.facingRight;
                     Coop.As(lead, () => { if (lead.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } water) { water.ExitWaterRegionIfInside(); lead.Hero.exitedSwimming = false; } }); // whoever swims expects to come out swimming
