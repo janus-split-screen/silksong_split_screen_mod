@@ -468,6 +468,8 @@ public static class Routing {
         // Whoever struck a guard gets the answer, not somebody who only stands closer.
         if (e != null && b.Kind == Kind.World && e.Name == "BLOCKED HIT" && striker is { Alive: true } && Coop.Slots.Contains(striker) && !Bites(b) && !(b.Pin != null && Held(b.Pin))) { s = striker; b.Next = Time.time + 0.3f; }
         if (s == null) return true;
+        // What they have set off goes on being about them, until it has taken hold of them or has had the time to.
+        if (e != null && b.Kind == Kind.World && s == Toucher && s.Alive) { b.Due = s; b.Until = Time.time + 0.5f; }
         scope = Save();
         Coop.Use(s.Index);
         if (b.Kind == Kind.Hero) { Sender = s.Index; Running = null; Toucher = null; }
@@ -804,7 +806,7 @@ public static class Routing {
             if (type.DeclaringType == typeof(HeroController)) {
                 if (!self.TryGetValue(type, out var f)) self[type] = f = AccessTools.Field(type, "<>4__this");
                 if (f?.GetValue(routine) is not HeroController h || Coop.Of(h) is not { } s) return;
-                routine = Coop.Wrap(s, type.Name.StartsWith("<Die>") && Rules.DiesAlone(s) ? Rules.DieAlone(s) : routine);
+                routine = Coop.Wrap(s, type.Name.StartsWith("<Die>") && (Rules.DiesAlone(s) || Rules.Ending(s)) ? Rules.DieAlone(s) : routine);
             } else if (type.DeclaringType == typeof(BouncePod) || type.DeclaringType == typeof(BounceShared) || type.DeclaringType == typeof(BounceBalloon)) {
                 // Pulling somebody onto a flower or balloon goes on being about them, not about player 1.
                 if (!self.TryGetValue(type, out var f)) self[type] = f = AccessTools.Field(type, "hc");
@@ -905,6 +907,10 @@ public static class Routing {
             if (Coop.Joined && __instance.sprite != null && !__instance.Finished && Coop.Slots.Exists(s => s.Hero != null && s.Hero.gameObject == __instance.sprite.gameObject)) poses.Add((__instance, __instance.sprite.CurrentClip));
         }
     }
+
+    /// This step, which takes control of Hornet and gives it back in a hundred places, goes on using the first one it has ever seen.
+    [HarmonyPatch(typeof(HeroControllerMethods), nameof(HeroControllerMethods.OnEnter))]
+    private static class MethodsPatch { private static void Prefix(HeroControllerMethods __instance) { if (Coop.Joined && Coop.Current?.Hero is { } h && h != null) __instance.heroController = h; } }
 
     /// What comes after a movement of a Hornet's is about her.
     [HarmonyPatch(typeof(tk2dSpriteAnimator), nameof(tk2dSpriteAnimator.UpdateAnimation))]

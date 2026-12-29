@@ -377,6 +377,8 @@ public static class Rules {
 
     // ---- death ---------------------------------------------------------------------------
 
+    /// The last one is dying already, and everybody starts again. Twice at once would leave the game loading for good.
+    public static bool Ending(Slot s) => Coop.Slots.Exists(o => o != s && o.State == Presence.Active && o.Hero != null && o.Hero.cState.dead);
     public static bool DiesAlone(Slot s) => Plugin.Death.Value != DeathRule.Restart && Coop.Slots.Exists(o => o != s && (Living(o) || Coming(o)) && o.Hero != null && !o.Hero.cState.dead);
     /// Well, and only not in the room yet.
     private static bool Coming(Slot s) => s.State == Presence.Following && !s.Fallen && s.Health > 0;
