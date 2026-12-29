@@ -8,7 +8,7 @@ using UnityEngine;
 namespace SplitScreen;
 
 /// A way out of the room that somebody is waiting at.
-public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public Vector2 Stand; public bool Floats, There;
+public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public GameObject Arena; public Vector2 Stand; public bool Floats, There;
     /// Set once they have changed their mind: they are on the way back from From to Home.
     public Vector2? Home; public Vector2 From; public float Way; }
 
@@ -393,6 +393,8 @@ public static class Rules {
                 walkers.Add(s);
                 if (there) s.Hero.renderer.enabled = true; // seen leaving
             }
+            // The game takes the silk of whoever dies last. Player 1 may have been lying there with theirs.
+            if (wiped) Coop.As(lead, () => { PlayerData.instance.silk = PlayerData.instance.silkParts = 0; });
             quiet.Clear();
             Coop.Use(0);
         }
@@ -644,16 +646,35 @@ public static class Rules {
     public static bool EnterArena(Slot s, GameObject arena, bool body) {
         if (Plugin.Arenas.Value != ArenaRule.WaitForEverybody || gm.GameState != GameState.PLAYING) return true;
         if (s.State != Presence.Active) return false;
+        if (let.TryGetValue(arena, out var until) && Time.time < until) return true;
         var c = arena.GetComponent<Collider2D>();
         var area = c != null ? c.bounds : new Bounds(s.Hero.transform.position, Vector3.one);
         if (Coop.Slots.Exists(o => o != s && Living(o) && !Arrived(o, area))) {
-            if (body) Park(s, new Exit { Key = "fight", Fight = true, Area = area, Side = GatePosition.door });
+            if (body) Park(s, new Exit { Key = "fight", Fight = true, Arena = arena, Area = area, Side = GatePosition.door });
             return false;
         }
-        gathered = Time.time;
-        foreach (var o in Coop.Slots) if (o.State == Presence.Waiting) Appear(o, o.Hero.transform.position);
+        Gather(arena, area, s);
         return true;
     }
+
+    // Some look twice, like the chapel whose hatch has to shut first: whoever has been let in isn't asked again.
+    private static readonly Dictionary<GameObject, float> let = new();
+    private static Bounds ring; // where the last fight begins
+
+    /// Everybody is there. Who came up through a hatch may have waited below it, and has to be let in as well.
+    private static void Gather(GameObject arena, Bounds area, Slot by) {
+        gathered = Time.time; ring = area;
+        if (arena != null) let[arena] = Time.time + 10f;
+        foreach (var o in Coop.Slots) {
+            if (o.State != Presence.Waiting) continue;
+            bool inside = Within(area, o);
+            Appear(o, inside ? o.Hero.transform.position : by.Hero.transform.position);
+            if (!inside) { o.Hero.rb2d.linearVelocity = by.Hero.rb2d.linearVelocity; Views.StartAt(o, by); } // or they fall back through it
+        }
+    }
+    /// Left outside, on the other side of a floor or a wall, when a fight begins that everybody had come to.
+    private static bool ShutOut(Slot s, Slot by) => s.State == Presence.Active && Time.time - gathered < 12f && Within(ring, by) && !Within(ring, s)
+        && Physics2D.Linecast(by.Hero.transform.position, s.Hero.transform.position, 1 << 8).collider != null;
 
     private static Rect extent;
     private static int roomOf;
@@ -680,7 +701,10 @@ public static class Rules {
     /// The one who was missing may have died or left: let somebody walk in again.
     private static void WatchArena() {
         var w = Coop.Slots.Find(o => o.State == Presence.Waiting && o.Exit.Fight);
-        if (w != null && w.Timer > 0.3f && !Coop.Slots.Exists(o => o != w && Living(o) && !Arrived(o, w.Exit.Area))) Appear(w, w.Hero.transform.position);
+        if (w != null && w.Timer > 0.3f && !Coop.Slots.Exists(o => o != w && Living(o) && !Arrived(o, w.Exit.Area))) {
+            if (Coop.Slots.Find(o => o != w && o.State == Presence.Active) is { } by) Gather(w.Exit.Arena, w.Exit.Area, by);
+            else Appear(w, w.Hero.transform.position);
+        }
     }
 
     /// Gates shut for a fight: nobody stays outside.
@@ -688,11 +712,13 @@ public static class Rules {
         if (Time.time - gates < 2f) return;
         gates = Time.time;
         var by = climber ?? Fighter();
+        if (climber == null && Time.time - gathered < 12f && !Within(ring, by) && Coop.Slots.Find(s => s.Alive && Within(ring, s)) is { } first) by = first;
         if (!by.Alive) return;
         Wake();
         float level = by.Hero.transform.position.y;
         bool walled = climber == null && Fenced(by, level); // the floors of a tower that shut below them
         foreach (var s in Coop.Slots) {
+            if (climber == null && s != by && s.Hero != null && ShutOut(s, by)) { Appear(s, by.Hero.transform.position); Views.StartAt(s, by); continue; }
             if (s == by || s.Hero == null || climber == null && Fenced(s, level) || climber != null && s.Hero.transform.position.y > level - 1.5f || climber == null && !walled && Vector2.Distance(s.Hero.transform.position, by.Hero.transform.position) < 10f && s.State != Presence.Waiting && !Between(walls, s, by)) continue;
             Vector2 to = by.HasSafe && Vector2.Distance(by.Safe, by.Hero.transform.position) < 8f && (!walled || Fenced(by, level)) ? by.Safe : by.Hero.transform.position;
             if (s.State == Presence.Dead) { if (Helpable) { s.Hero.transform.position = new Vector3(to.x, to.y, s.Hero.transform.position.z); s.Safe = to; } }
@@ -777,7 +803,7 @@ public static class Rules {
 
     public static void Tick() {
         var lead = Coop.Slots[0];
-        if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; SafetyNet.NewRoom(); foreach (var s in Coop.Slots) s.HasSafe = false; }
+        if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; let.Clear(); SafetyNet.NewRoom(); foreach (var s in Coop.Slots) s.HasSafe = false; }
         Jump();
         WatchArena();
         Unwell(lead);
