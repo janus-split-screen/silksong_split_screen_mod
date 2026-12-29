@@ -541,8 +541,16 @@ public static class Rules {
             PlayerData.instance.hazardRespawnLocation = mate.Safe; s.Safe = mate.Safe; s.HasSafe = true; s.Sinks = 0;
             Plugin.Log.LogInfo($"Player {s.Id + 1} comes back next to player {mate.Id + 1}");
         }
-        quiet.Add(s); s.Hero.StartCoroutine(s.Hero.HazardRespawn());
+        // Into the spikes again while still coming back from them: the game takes the first way back for this one, and nobody
+        // would come back from the second time.
+        var h = s.Hero;
+        if (h.doingHazardRespawn && h.cState.hazardDeath) {
+            if (coming.TryGetValue(s, out var old) && old != null) h.StopCoroutine(old);
+            h.doingHazardRespawn = h.cState.hazardRespawning = false;
+        }
+        quiet.Add(s); coming[s] = h.StartCoroutine(h.HazardRespawn());
     }
+    private static readonly Dictionary<Slot, Coroutine> coming = new();
     private static bool Floor(Vector2 p) => Physics2D.Raycast(p, Vector2.down, 8f, 1 << 8);
     private static Slot Firm(Slot s) => Coop.Slots.Find(o => o != s && o.Alive && o.HasSafe && !o.Hero.cState.hazardDeath && !o.Hero.cState.hazardRespawning && Floor(o.Safe));
 
@@ -601,7 +609,7 @@ public static class Rules {
             Revive(health); s.Back = 1f;
             PlayerData.instance.hazardRespawnLocation = at;
             quiet.Add(s);
-            s.Hero.StartCoroutine(s.Hero.HazardRespawn());
+            coming[s] = s.Hero.StartCoroutine(s.Hero.HazardRespawn());
         });
         Views.StartAt(s, near);
         Plugin.Log.LogInfo("Player " + (s.Id + 1) + " is back");
