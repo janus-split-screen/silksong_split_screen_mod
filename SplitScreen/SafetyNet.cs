@@ -50,9 +50,18 @@ public static class SafetyNet {
         if (c.dead || c.hazardDeath || c.hazardRespawning || c.transitioning || c.swimming || Scripts.AtBench(s) || PlayerData.instance.isInventoryOpen) return true;
         if (DialogueBox._instance is { } box && box != null && (box.isDialogueRunning || box.isBoxOpen) || GenericMessageCanvas.IsActive) return true;
         // Playing the needolin takes as long as they like.
+        if (Prompted(s)) return true;
         bool playing = false;
         Coop.As(s, () => playing = HeroPerformanceRegion.IsPerforming);
         return playing;
+    }
+
+    /// Some finales wait as long as it takes for one button, like binding the last blow to a boss.
+    private static bool Prompted(Slot s) {
+        foreach (var f in Routing.Holders(s))
+            foreach (var a in f.ActiveState?.Actions ?? System.Array.Empty<FsmStateAction>())
+                if (a.Enabled && a.GetType().Name is var n && n.StartsWith("ListenFor") && n != "ListenForAnimationEvent") return true;
+        return false;
     }
 
     /// Everything that changes while something is still going on.
