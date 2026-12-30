@@ -285,13 +285,13 @@ public static class Coop {
         }
     }
 
-    /// Whoever is left at an exit goes through it, but not behind the pause menu in which the other one was removed.
+    /// Whoever is left at an exit can go through it by themselves, but not behind the pause menu in which the other one was removed.
     private static IEnumerator GoOn() {
         while (gm != null && gm.GameState != GameState.PLAYING && gm.GameState != GameState.MAIN_MENU) yield return null;
         if (Joined || Slots[0].State != Presence.Waiting) yield break;
-        // Nobody watches the entrance to a fight for a lone player.
-        if (Playing && Slots[0].Exit is not { Fight: true }) Rules.CheckExits();
-        else { if (Slots[0].Hero != null) Rules.Appear(Slots[0], Slots[0].Hero.transform.position); Slots[0].State = Presence.Active; }
+        // Where they wait is next to the exit. Nothing here moves a lone player back into the room.
+        if (Slots[0].Hero != null) Rules.Appear(Slots[0], Slots[0].Hero.transform.position);
+        Slots[0].State = Presence.Active;
     }
 
     public static void LeaveAll() {

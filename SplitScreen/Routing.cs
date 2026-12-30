@@ -104,6 +104,7 @@ public static class Routing {
 
     /// Whose context a script runs in, and whether it is a part of them.
     private static Slot Whose(MonoBehaviour m, bool seek, out bool part) {
+        if (m == null) { part = false; return null; } // told something after it was destroyed, which the game doesn't mind
         var t = m.transform;
         part = true;
         if (Coop.Of(t) is { } s) return s;
