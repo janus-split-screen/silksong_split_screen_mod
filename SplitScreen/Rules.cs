@@ -357,13 +357,21 @@ public static class Rules {
         }
     }
 
+    /// Everybody is down, and the game has begun to take them back to the bench. That takes a few seconds, and it gets the room there
+    /// ready at once. If a scene took them somewhere else in the meantime, neither room would ever begin.
+    [HarmonyPatch(typeof(GameManager), nameof(GameManager.PlayerDead))]
+    private static class OverPatch { private static void Prefix() => over = Time.time; }
+    private static float over = -99f;
+
     /// Everybody changes rooms together. The game moves player 1; the others follow.
     [HarmonyPatch(typeof(GameManager), nameof(GameManager.BeginSceneTransition))]
     private static class TransitionPatch {
-        private static void Prefix(GameManager __instance, out int __state) {
+        private static bool Prefix(GameManager __instance, GameManager.SceneLoadInfo info, out int __state) {
             __state = Coop.Cur;
+            if (__instance.RespawningHero) over = -99f;
+            else if (Coop.Joined && Time.time - over < 15f && Coop.Slots.Exists(s => s.Alive && s.Hero.cState.dead)) { Plugin.Log.LogInfo($"Everybody is down: not going to {info.SceneName}"); return false; }
             if (__instance.RespawningHero) Coop.Left.Clear();
-            if (!Coop.Joined) return;
+            if (!Coop.Joined) return true;
             var by = Coop.Current; var lead = Coop.Slots[0];
             bool wiped = __instance.RespawningHero;
             // The others take the fallen along.
@@ -400,6 +408,7 @@ public static class Rules {
             if (wiped) Coop.As(lead, () => { PlayerData.instance.silk = PlayerData.instance.silkParts = 0; });
             quiet.Clear();
             Coop.Use(0);
+            return true;
         }
         private static void Finalizer(int __state) { if (Coop.Joined) Coop.Use(__state); }
     }
