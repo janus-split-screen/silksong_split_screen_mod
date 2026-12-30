@@ -222,7 +222,7 @@ public class DebugMenu : MonoBehaviour {
         GUILayout.EndHorizontal();
         GUILayout.Space(10f);
         GUI.enabled = Ready;
-        if (page == 0) RoomPage(); else if (page == 1) BossPage(); else if (page == 2) TestPage(); else if (page == 3) AbilityPage(); else EquipmentPage();
+        if (page == 0) RoomPage(); else if (page == 1) BossPage(); else if (page == 2) TestPage(); else if (page == 3) AbilityPage(); else if (Coop.ById(wearer) is { } w) Coop.As(w, EquipmentPage); else wearer = 0;
         GUI.enabled = true;
     }
 
@@ -338,7 +338,7 @@ public class DebugMenu : MonoBehaviour {
 
     private IEnumerable<ToolItem> Tools(ToolItemType type) => ToolItemManager.GetAllTools().Where(t => t != null && t.Type == type);
     private void Toggle(ToolItem t) {
-        if (t.IsEquipped) { ToolItemManager.RemoveToolFromAllCrests(t); return; }
+        if (t.IsEquipped) { ToolItemManager.UnequipTool(t); ToolItemManager.SendEquippedChangedEvent(true); return; }
         Own(t);
         var crest = ToolItemManager.GetCrestByName(PlayerData.instance.CurrentCrestID);
         if (crest == null || !crest.Slots.Any(s => s.Type == t.Type)) { status = ("This crest has no place for " + t.DisplayName); return; }
@@ -376,10 +376,12 @@ public class DebugMenu : MonoBehaviour {
         }
     }
 
+    private int wearer; // whose equipment the page shows
     private void EquipmentPage() {
         if (!Ready) return;
         var d = PlayerData.instance;
         GUILayout.Label("This is saved with your game. Grey: not found yet, you get it with the click.", Paint.Small, GUILayout.Height(30f));
+        if (Loadout.On) Grid(Coop.Slots, 4, s => "Player " + (s.Id + 1), s => s.Id == wearer ? Paint.Lit : Paint.Button, s => wearer = s.Id);
         equipment = GUILayout.BeginScrollView(equipment);
         Count("Masks", d.maxHealth, d.maxHealth.ToString(), Masks);
         Count("Silk spool", d.CurrentSilkMaxBasic, d.CurrentSilkMaxBasic.ToString(), Spool);

@@ -78,6 +78,7 @@ public class Slot {
     // Saved while somebody else is the current player.
     public Vitals Vitals;
     public Statics Statics;
+    public Loadout Gear; // their crest and tools, if everybody has their own
     public GameObject GlobalHero;
     public float[] Queue; // buttons pressed a moment ago
     public SilkSpool Spool; // their silk display
@@ -135,6 +136,7 @@ public static class Coop {
         a.Actions = ih.inputActions; // the game replaces player 1's set now and then
         a.GlobalHero = globalHero.Value;
         b.Vitals.Write(d); b.Statics.Write();
+        Loadout.Swap(a, b, d);
         a.Queue = ih.buttonQueueTimers; ih.buttonQueueTimers = b.Queue ??= new float[a.Queue.Length];
         ih.inputActions = b.Actions;
         globalHero.Value = b.Hero != null ? b.Hero.gameObject : b.GlobalHero;
@@ -253,7 +255,8 @@ public static class Coop {
         }
         s.Vitals.PrevHealth = s.Vitals.Health;
         s.Vitals.AtBench = s.Vitals.Invincible = s.Vitals.DisablePause = false;
-        s.Actions = Controls.Build(s.Pad);
+        s.Actions = Controls.Build(s.Pad); Buttons.Apply(s, s.Actions);
+        Loadout.Arrive(s);
         Slots.Add(s);
         Routing.Adopt(hero); Places.Arrived();
         Use(s.Index);
@@ -268,6 +271,7 @@ public static class Coop {
         Rules.Surface(s);
         Routing.Forget(s);
         Scripts.Forget(s.Hero, Slots[0].Hero);
+        Loadout.Leave(s);
         Slots.Remove(s);
         for (int i = 0; i < Slots.Count; i++) Slots[i].Index = i;
         if (s.Hero != null) { Routing.Excuse(s); Routing.Release(s.Hero, Slots[0].Hero); }
@@ -311,6 +315,7 @@ public static class Coop {
         if (gm.GameState == GameState.MAIN_MENU) Left.Clear();
         if (Cur != 0) Use(0); // only after an exception
         Routing.Sender = -1;
+        Loadout.Tick();
         Scripts.Speak(); Rules.Heal();
         if (!Joined) return;
         if (gm.GameState == GameState.MAIN_MENU || Slots[0].Hero == null && HeroController.UnsafeInstance == null) { LeaveAll(); return; }

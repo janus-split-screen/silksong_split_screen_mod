@@ -530,7 +530,7 @@ public static class Routing {
     /// Tools are shared, so everybody hears of a change, whoever made it.
     [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.SendEquippedChangedEvent))]
     private static class EquipPatch {
-        private static void Prefix(out Scope __state) { __state = default; if (!Coop.Joined) return; __state = Save(); Sender = -1; Toucher = null; Running = null; }
+        private static void Prefix(out Scope __state) { __state = default; if (!Coop.Joined || Loadout.On) return; __state = Save(); Sender = -1; Toucher = null; Running = null; }
         private static void Finalizer(Scope __state) => Back(__state);
     }
 

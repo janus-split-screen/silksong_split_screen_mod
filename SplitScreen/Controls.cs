@@ -25,6 +25,9 @@ public static class Controls {
         return set;
     }
 
+    /// Player 1's buttons again, or their own.
+    public static void Renew(Slot s) { Copy(s.Actions); Buttons.Apply(s, s.Actions); }
+
     private static void Copy(HeroActions to) {
         var from = Coop.Slots[0].Actions != null && Coop.Cur != 0 ? Coop.Slots[0].Actions : gm.inputHandler.inputActions;
         foreach (var a in from.Actions) {
@@ -41,7 +44,7 @@ public static class Controls {
     [HarmonyPatch]
     private static class RemapPatch {
         private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new System.Reflection.MethodBase[] { AccessTools.Method(typeof(InputHandler), nameof(InputHandler.MapControllerButtons)), AccessTools.Method(typeof(InputHandler), nameof(InputHandler.SendButtonBindingsToGameSettings)) };
-        private static void Postfix() { foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null) Copy(s.Actions); }
+        private static void Postfix() { foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null) Renew(s); }
     }
 
     /// The others have controller buttons only. Asked for their keyboard key, as long as nothing has been touched,
@@ -110,6 +113,7 @@ public static class Controls {
 
     public static void Tick() {
         if (gm.inputHandler == null) return;
+        Buttons.Tick();
         var p1 = gm.inputHandler.inputActions;
         if (p1.LastInputType is BindingSourceType.KeyBindingSource or BindingSourceType.MouseBindingSource)
             foreach (var a in p1.Actions) if (a.IsPressed) { keyboardUsed = Time.realtimeSinceStartup; break; }
@@ -227,10 +231,11 @@ public static class Controls {
     }
 
     /// Called after InputHandler.Update: the other players' pause buttons.
-    public static void WatchPause(InputHandler ih) {
+    public static void WatchPause(InputHandler ih, bool played) {
+        // For player 1 the game has already paused by itself, in this very frame.
+        if (played && gm.GameState == GameState.PAUSED && Coop.Slots.Count > 0) { Coop.Pauser = Coop.Slots[0]; return; }
         if (!Coop.Joined || !ih.acceptingInput || !ih.PauseAllowed || Swallow) return;
         if (gm.GameState != GameState.PLAYING || PlayerData.instance.disablePause) return; // while paused player 1's set listens to everybody
-        if (ih.inputActions.Pause.WasPressed) Coop.Pauser = Coop.Slots[0]; // the game pauses for them itself
         foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null && s.Actions.Pause.WasPressed) { Coop.Pauser = s; gm.StartCoroutine(gm.PauseGameToggle(true)); return; }
     }
 }
