@@ -374,7 +374,7 @@ public static class Rules {
             }
             bool sunk = false;
             changes++;
-            if (!wiped) foreach (var s in Coop.Slots) if (Recall(s) && s == lead) sunk = true;
+            foreach (var s in Coop.Slots) if (Recall(s) && s == lead) sunk = !wiped;
             if (by != lead || lead.State != Presence.Active || sunk) {
                 if (wiped) { lead.State = Presence.Active; lead.Hero.rb2d.simulated = true; Box(lead.Hero, true); lead.Hero.cState.dead = true; } // only the dead are given new health
                 else {
