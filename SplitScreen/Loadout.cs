@@ -306,6 +306,80 @@ public class Loadout {
         }
     }
 
+    // ---- what others want to know --------------------------------------------------------------------------------------
+
+    private static void As(Slot s) { if (s != null && s.Hero != null && Coop.Slots.Contains(s)) Coop.Use(s.Index); }
+    private static Slot Whose(Component c) => Coop.Of(c.transform) ?? Routing.OwnerOf(c.transform);
+
+    /// What an enemy leaves behind depends on what its killer wears. Poison and fire kill in the name of whoever hit it last.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<HealthManager, Slot> hitters = new();
+    [HarmonyPatch(typeof(HealthManager), nameof(HealthManager.Hit))]
+    private static class HitPatch {
+        private static void Prefix(HealthManager __instance, HitInstance hitInstance, out int __state) {
+            __state = Coop.Cur;
+            if (!On || Routing.Striker(hitInstance) is not { } s) return;
+            hitters.Remove(__instance); hitters.Add(__instance, s); As(s);
+        }
+        private static void Finalizer(int __state) { if (On && __state < Coop.Slots.Count) Coop.Use(__state); }
+    }
+    [HarmonyPatch]
+    private static class KillPatch {
+        private static IEnumerable<MethodBase> TargetMethods() {
+            yield return AccessTools.Method(typeof(HealthManager), nameof(HealthManager.Die), new[] { typeof(float?), typeof(AttackTypes), typeof(NailElements), typeof(GameObject), typeof(bool), typeof(float), typeof(bool), typeof(bool) });
+            yield return AccessTools.Method(typeof(HealthManager), nameof(HealthManager.DoStealHit));
+        }
+        private static void Prefix(HealthManager __instance, out int __state) { __state = Coop.Cur; if (On && hitters.TryGetValue(__instance, out var s)) As(s); }
+        private static void Finalizer(int __state) { if (On && __state < Coop.Slots.Count) Coop.Use(__state); }
+    }
+    /// Whether something thrown is poisoned, or charged, is up to whoever has thrown it.
+    [HarmonyPatch]
+    private static class ThrownPatch {
+        private static IEnumerable<MethodBase> TargetMethods() {
+            yield return AccessTools.PropertyGetter(typeof(DamageEnemies), nameof(DamageEnemies.PoisonDamageTicks));
+            yield return AccessTools.PropertyGetter(typeof(DamageEnemies), nameof(DamageEnemies.ZapDamageTicks));
+            yield return AccessTools.Method(typeof(ToolPin), "CheckPoison");
+            yield return AccessTools.Method(typeof(SimpleProjectile), "OnEnable");
+            yield return AccessTools.Method(typeof(PoisonPouchEventCaller), "OnEnable");
+            yield return AccessTools.Method(typeof(ClockworkHatchlingDummy), "OnEnable");
+        }
+        private static void Prefix(Component __instance, out int __state) { __state = Coop.Cur; if (On) As(Whose(__instance)); }
+        private static void Finalizer(int __state) { if (On && __state < Coop.Slots.Count) Coop.Use(__state); }
+    }
+    /// Some creatures come, or stay away, if anybody wears something.
+    [HarmonyPatch]
+    private static class LurePatch {
+        private static bool again;
+        private static IEnumerable<MethodBase> TargetMethods() { yield return AccessTools.Method(typeof(Reelbug), nameof(Reelbug.GetHasToolAttraction)); yield return AccessTools.Method(typeof(Reelbug), nameof(Reelbug.GetHasToolRepulsion)); }
+        private static void Postfix(object __instance, MethodBase __originalMethod, ref bool __result) {
+            if (!On || again || __result) return;
+            bool any = false; again = true;
+            try { foreach (var s in Coop.Slots.ToArray()) if (!any && s.Gear != null) Coop.As(s, () => any = (bool) __originalMethod.Invoke(__instance, null)); } finally { again = false; }
+            __result = any;
+        }
+    }
+
+    /// The map is there for everybody, so one compass is enough. It shows where its wearer is: whoever has opened the map, if they wear one.
+    private static Slot Compass() {
+        var tool = GlobalSettings.Gameplay.CompassTool;
+        if (tool == null) return null;
+        bool Has(Slot s) { if (s == null || s.Hero == null) return false; bool r = false; Coop.As(s, () => r = tool.IsEquipped); return r; }
+        return Has(Routing.Opener) ? Routing.Opener : Has(Coop.Current) ? Coop.Current : Coop.Slots.Find(Has);
+    }
+    [HarmonyPatch]
+    private static class CompassPatch {
+        private static IEnumerable<MethodBase> TargetMethods() { yield return AccessTools.Method(typeof(GameMap), "PositionCompassAndCorpseNoUpdate"); yield return AccessTools.Method(typeof(GameMap), nameof(GameMap.GetCompassPositionLocalBounds)); }
+        private static void Prefix(out int __state) { __state = Coop.Cur; if (On) As(Compass()); }
+        private static void Finalizer(int __state) { if (On && __state < Coop.Slots.Count) Coop.Use(__state); }
+    }
+    [HarmonyPatch(typeof(GameMap), "Update")]
+    private static class NeedlePatch {
+        private static void Postfix(GameMap __instance) {
+            if (!On || !__instance.displayingCompass || Compass() is not { } s) return;
+            var at = __instance.GetMapPosition(s.Hero.transform.position, __instance.currentScene, __instance.currentSceneObj, __instance.currentScenePos, __instance.currentSceneSize);
+            __instance.compassIcon.transform.SetLocalPosition2D(new Vector3(at.x, at.y, -1f));
+        }
+    }
+
     // ---- the inventory -------------------------------------------------------------------------------------------------
 
     /// It shows and changes what whoever has opened it wears, also in what it does over several frames.

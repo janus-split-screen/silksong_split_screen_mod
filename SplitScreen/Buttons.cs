@@ -82,6 +82,14 @@ public static class Buttons {
         }
     }
 
+    /// What the game keeps in its own settings are player 1's, whoever is changing theirs. They stay when the mod is gone.
+    [HarmonyPatch]
+    private static class SettingsPatch {
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() { yield return AccessTools.Method(typeof(InputHandler), nameof(InputHandler.SendButtonBindingsToGameSettings)); yield return AccessTools.Method(typeof(InputHandler), nameof(InputHandler.MapControllerButtons)); }
+        private static void Prefix(out int __state) { __state = Coop.Cur; if (Coop.Joined) Coop.Use(0); }
+        private static void Finalizer(int __state) { if (Coop.Joined && __state < Coop.Slots.Count) Coop.Use(__state); }
+    }
+
     /// The pages say whose controller it is. The game fills in the titles whenever it likes, so that is where it goes.
     [HarmonyPatch(typeof(UIManager), nameof(UIManager.ShowMenu))]
     private static class PageOpensPatch { private static void Prefix(MenuScreen menu) { if (menu != null) menu.transform.Find("Title")?.GetComponent<AutoLocalizeTextUI>()?.RefreshTextFromLocalization(); } }
