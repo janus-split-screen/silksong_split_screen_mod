@@ -479,7 +479,12 @@ public static class Rules {
         var h = s.Hero; Vector2 at = h.transform.position;
         if (moved && s.Sunk && s.State == Presence.Active) { s.Safe = h.FindGroundPoint(s.Hazard, true); s.HasSafe = true; at = s.Safe; }
         // Where the others can get to: not in the spikes, and not in the air.
-        if (s.HasSafe && (!h.cState.onGround || h.cState.hazardDeath || Vector2.Distance(at, s.Safe) > 3f)) at = s.Safe;
+        if (s.HasSafe && (!h.cState.onGround || h.cState.hazardDeath || Vector2.Distance(at, s.Safe) > 3f)) {
+            // Who jumps into a fight and never gets to stand there would lie outside the gates, where nobody can help them.
+            var inside = Fenced(at, at.y) && !Fenced(s.Safe, at.y) ? Coop.Slots.Find(o => o != s && o.Alive && (o.HasSafe && Fenced(o.Safe, at.y) || o.Hero.cState.onGround && Fenced(o, at.y))) : null;
+            if (inside != null) s.Safe = inside.HasSafe && Fenced(inside.Safe, at.y) ? inside.Safe : inside.Hero.transform.position;
+            at = s.Safe;
+        }
         if ((!Floor(at) || s.Sunk && s.Sinks > 0 && Time.time - s.SankAt < 5f) && Firm(s) is { } mate) { at = mate.Safe; s.Safe = at; }
         Freeze(s);
         h.transform.position = new Vector3(at.x, at.y, h.transform.position.z);
@@ -666,11 +671,12 @@ public static class Rules {
     private static bool Within(Bounds b, Slot s) { var p = s.Hero.transform.position; return p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y; }
 
     /// Between the doors that are going to close.
-    private static bool Fenced(Slot s, float level) {
+    private static bool Fenced(Slot s, float level) => Fenced((Vector2) s.Hero.transform.position, level);
+    private static bool Fenced(Vector2 at, float level) {
         if (doors == null) { doors = new List<Vector2>(); foreach (var p in PlayMakerFSM.FsmList) if (p != null && p.gameObject.name.StartsWith("Battle Gate")) doors.Add(p.transform.position); }
-        float l = float.MaxValue, r = float.MinValue, x = s.Hero.transform.position.x;
+        float l = float.MaxValue, r = float.MinValue, x = at.x;
         foreach (var d in doors) if (Mathf.Abs(d.y - level) < 14f) { l = Mathf.Min(l, d.x); r = Mathf.Max(r, d.x); }
-        return r - l > 8f && x > l + 1f && x < r - 1f && Mathf.Abs(s.Hero.transform.position.y - level) < 14f;
+        return r - l > 8f && x > l + 1f && x < r - 1f && Mathf.Abs(at.y - level) < 14f;
     }
     private static List<Vector2> doors;
 
