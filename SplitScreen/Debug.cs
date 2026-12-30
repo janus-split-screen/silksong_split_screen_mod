@@ -98,7 +98,7 @@ public class DebugMenu : MonoBehaviour {
         ("Moss Mother", "Tut_03", "top1", "defeatedMossMother;encounteredMossMother;blackThreadWorld"),
         ("Bell Beast", "Bone_05", "left1", "defeatedBellBeast;encounteredBellBeast"),
         ("Skull Tyrant", "Bone_15", "bot1", "skullKingDefeated;skullKingDefeatedBlackThreaded;skullKingKilled;skullKingAwake"),
-        ("Skull Tyrant in Bone Bottom", "Bonetown", "right2", "skullKingKilled;+skullKingWillInvade;blackThreadWorld"),
+        ("Skull Tyrant in Bone Bottom", "Bonetown", "right2", "skullKingKilled;skullKingInvaded;+skullKingWillInvade;blackThreadWorld"),
         ("Lace, Deep Docks", "Bone_East_12", "bot1", "defeatedLace1;encounteredLace1;encounteredLace1Grotto;laceLeftDocks;visitedCitadel"),
         ("Fourth Chorus", "Bone_East_08", "right1", "defeatedSongGolem;encounteredSongGolem;+hasBrolly"),
         ("Signis and Gron", "Dock_09", "left1", "defeatedDockForemen;encounteredDockForemen"),

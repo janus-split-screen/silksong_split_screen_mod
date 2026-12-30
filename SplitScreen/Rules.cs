@@ -8,7 +8,7 @@ using UnityEngine;
 namespace SplitScreen;
 
 /// A way out of the room that somebody is waiting at.
-public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public Vector2 Stand; public bool Floats, There;
+public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public GameObject Arena; public Vector2 Stand; public bool Floats, There;
     /// Set once they have changed their mind: they are on the way back from From to Home.
     public Vector2? Home; public Vector2 From; public float Way; }
 
@@ -47,11 +47,15 @@ public static class Rules {
             h.IgnoreInput();
             h.rb2d.linearVelocity = Vector2.zero;
             h.rb2d.simulated = false;
+            Box(h, false);
             PlayerData.instance.isInvincible = true;
             s.Talker = null; s.Locks.Clear();
             Rinse(h);
         });
     }
+
+    /// The part of a Hornet that gets hurt and caught has a body of its own, so it stays solid to traps unless it is switched off too.
+    private static void Box(HeroController h, bool on) { if (h.heroBox.TryGetComponent(out Collider2D c)) c.enabled = on; }
 
     /// The deep sea's salt shakes the screen and the controller until it is washed off. The game does that when it puts them
     /// back, which somebody who is down or off the stage never is.
@@ -74,7 +78,7 @@ public static class Rules {
     private static PlayMakerFSM sickness; private static float look;
 
     // Not whether they have control: falling on spikes gives it back for a while.
-    private static bool Ill => sickness != null && sickness.isActiveAndEnabled && ill.Contains(sickness.ActiveStateName);
+    internal static bool Ill => sickness != null && sickness.isActiveAndEnabled && ill.Contains(sickness.ActiveStateName);
 
     /// The others are ill with them: they walk along, and step out again when player 1 is well.
     private static void Unwell(Slot lead) {
@@ -129,6 +133,7 @@ public static class Rules {
             h.hazardInvulnRoutine = null; h.takeDamageCoroutine = null;
             h.SetHeroParent(null);
             h.rb2d.simulated = true; h.rb2d.isKinematic = false;
+            Box(h, true);
             h.transform.position = new Vector3(at.x, at.y, 0.004f);
             h.transform.rotation = Quaternion.identity;
             h.gameObject.layer = 9; h.heroBox.HeroBoxNormal(); HeroBox.Inactive = false;
@@ -139,6 +144,8 @@ public static class Rules {
             h.exitedSuperDashing = h.exitedQuake = h.exitedSprinting = h.exitedSwimming = h.enterWithoutInput = false; // or they would wait for the rest of a sprint, without control
             h.SetLockStates(HeroLockStates.None);
             h.invPulse.StopInvulnerablePulse();
+            // What the game clears on leaving a room, it only clears for player 1.
+            h.cState.ClearInvulnerabilitySources(); h.inputBlockers.Clear(); h.IsStunned = h.BlockSceneTransition = false;
             h.sceneEntryGate = null;
             h.controlReqlinquished = true; h.isHeroInPosition = true;
             h.RegainControl();
@@ -350,13 +357,21 @@ public static class Rules {
         }
     }
 
+    /// Everybody is down, and the game has begun to take them back to the bench. That takes a few seconds, and it gets the room there
+    /// ready at once. If a scene took them somewhere else in the meantime, neither room would ever begin.
+    [HarmonyPatch(typeof(GameManager), nameof(GameManager.PlayerDead))]
+    private static class OverPatch { private static void Prefix() => over = Time.time; }
+    private static float over = -99f;
+
     /// Everybody changes rooms together. The game moves player 1; the others follow.
     [HarmonyPatch(typeof(GameManager), nameof(GameManager.BeginSceneTransition))]
     private static class TransitionPatch {
-        private static void Prefix(GameManager __instance, out int __state) {
+        private static bool Prefix(GameManager __instance, GameManager.SceneLoadInfo info, out int __state) {
             __state = Coop.Cur;
+            if (__instance.RespawningHero) over = -99f;
+            else if (Coop.Joined && Time.time - over < 15f && Coop.Slots.Exists(s => s.Alive && s.Hero.cState.dead)) { Plugin.Log.LogInfo($"Everybody is down: not going to {info.SceneName}"); return false; }
             if (__instance.RespawningHero) Coop.Left.Clear();
-            if (!Coop.Joined) return;
+            if (!Coop.Joined) return true;
             var by = Coop.Current; var lead = Coop.Slots[0];
             bool wiped = __instance.RespawningHero;
             // The others take the fallen along.
@@ -365,11 +380,16 @@ public static class Rules {
                 s.Rest = body && s.State == Presence.Dead ? s.Timer : body ? s.Rest : 0f;
                 s.Fallen = s.Brought = body; s.Back = body ? 0f : s.Back; s.Rest2 = 0f;
             }
-            if (by != lead || lead.State != Presence.Active) {
-                if (wiped) { lead.State = Presence.Active; lead.Hero.rb2d.simulated = true; lead.Hero.cState.dead = true; } // only the dead are given new health
+            bool sunk = false;
+            changes++;
+            foreach (var s in Coop.Slots) if (Recall(s) && s == lead) sunk = !wiped;
+            // Swimming, one only leaves to the side. Otherwise a scene takes everybody along while player 1 is in the water somewhere.
+            if (!wiped && info.HeroLeaveDirection is not (GatePosition.left or GatePosition.right)) Dry(lead);
+            if (by != lead || lead.State != Presence.Active || sunk) {
+                if (wiped) { lead.State = Presence.Active; lead.Hero.rb2d.simulated = true; Box(lead.Hero, true); lead.Hero.cState.dead = true; } // only the dead are given new health
                 else {
                     var right = by.Hero.cState.facingRight;
-                    Coop.As(lead, () => { if (lead.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } water) { water.ExitWaterRegionIfInside(); lead.Hero.exitedSwimming = false; } }); // whoever swims expects to come out swimming
+                    Dry(lead);
                     Appear(lead, by.Hero.transform.position);
                     lead.Hero.renderer.forceRenderingOff = lead.Fallen; // the game needs them to walk in, but nobody has to see that
                     if (by.Hero.enterWithoutInput) { lead.Hero.enterWithoutInput = true; by.Hero.enterWithoutInput = false; }
@@ -386,8 +406,15 @@ public static class Rules {
                 walkers.Add(s);
                 if (there) s.Hero.renderer.enabled = true; // seen leaving
             }
+            // The game takes the silk of whoever dies last. Player 1 may have been lying there with theirs.
+            if (wiped) Coop.As(lead, () => { PlayerData.instance.silk = PlayerData.instance.silkParts = 0; });
             quiet.Clear();
             Coop.Use(0);
+            return true;
+        }
+        /// Whoever leaves swimming expects to come out swimming, and would walk on for good, looking for the water.
+        private static void Dry(Slot lead) {
+            if (lead.Hero != null && lead.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } water) Coop.As(lead, () => { water.ExitWaterRegionIfInside(); lead.Hero.exitedSwimming = false; });
         }
         private static void Finalizer(int __state) { if (Coop.Joined) Coop.Use(__state); }
     }
@@ -452,7 +479,12 @@ public static class Rules {
         var h = s.Hero; Vector2 at = h.transform.position;
         if (moved && s.Sunk && s.State == Presence.Active) { s.Safe = h.FindGroundPoint(s.Hazard, true); s.HasSafe = true; at = s.Safe; }
         // Where the others can get to: not in the spikes, and not in the air.
-        if (s.HasSafe && (!h.cState.onGround || h.cState.hazardDeath || Vector2.Distance(at, s.Safe) > 3f)) at = s.Safe;
+        if (s.HasSafe && (!h.cState.onGround || h.cState.hazardDeath || Vector2.Distance(at, s.Safe) > 3f)) {
+            // Who jumps into a fight and never gets to stand there would lie outside the gates, where nobody can help them.
+            var inside = Fenced(at, at.y) && !Fenced(s.Safe, at.y) ? Coop.Slots.Find(o => o != s && o.Alive && (o.HasSafe && Fenced(o.Safe, at.y) || o.Hero.cState.onGround && Fenced(o, at.y))) : null;
+            if (inside != null) s.Safe = inside.HasSafe && Fenced(inside.Safe, at.y) ? inside.Safe : inside.Hero.transform.position;
+            at = s.Safe;
+        }
         if ((!Floor(at) || s.Sunk && s.Sinks > 0 && Time.time - s.SankAt < 5f) && Firm(s) is { } mate) { at = mate.Safe; s.Safe = at; }
         Freeze(s);
         h.transform.position = new Vector3(at.x, at.y, h.transform.position.z);
@@ -519,11 +551,27 @@ public static class Rules {
     [HarmonyPatch(typeof(HeroController), nameof(HeroController.HazardRespawnReset))]
     private static class SurfacePatch { private static void Postfix(HeroController __instance) { if (Coop.Of(__instance) is { } s) s.InHazard = false; } }
 
+    /// The room changes while somebody is on their way back from spikes: they come along, instead of being put back somewhere in the new room.
+    private static bool Recall(Slot s) {
+        var h = s.Hero;
+        if (h == null || !(s.InHazard || h.cState.hazardDeath || h.cState.hazardRespawning || h.doingHazardRespawn)) return false;
+        if (coming.TryGetValue(s, out var way) && way != null) h.StopCoroutine(way);
+        coming.Remove(s); quiet.Remove(s);
+        Surface(s);
+        h.doingHazardRespawn = h.cState.hazardRespawning = h.cState.hazardDeath = false;
+        return true;
+    }
+    private static int changes; // of the room
+
     public static IEnumerator HazardAlone(Slot s) {
+        int here = changes;
+        if (!s.Hero.cState.hazardDeath) yield break; // the room has changed since
         s.InHazard = true;
         yield return new WaitForSeconds(0.35f);
+        if (here != changes) yield break;
         { int was = Routing.Sender; Routing.Sender = -1; try { EventRegister.SendEvent(EventRegisterEvents.HazardFade); } finally { Routing.Sender = was; } }
         yield return new WaitForSeconds(0.35f);
+        if (here != changes) yield break;
         Reload();
         if (s.State != Presence.Active) { Surface(s); yield break; }
         // The old place may be gone, or no longer safe: then back to somebody who stands well.
@@ -532,8 +580,16 @@ public static class Rules {
             PlayerData.instance.hazardRespawnLocation = mate.Safe; s.Safe = mate.Safe; s.HasSafe = true; s.Sinks = 0;
             Plugin.Log.LogInfo($"Player {s.Id + 1} comes back next to player {mate.Id + 1}");
         }
-        quiet.Add(s); s.Hero.StartCoroutine(s.Hero.HazardRespawn());
+        // Into the spikes again while still coming back from them: the game takes the first way back for this one, and nobody
+        // would come back from the second time.
+        var h = s.Hero;
+        if (h.doingHazardRespawn && h.cState.hazardDeath) {
+            if (coming.TryGetValue(s, out var old) && old != null) h.StopCoroutine(old);
+            h.doingHazardRespawn = h.cState.hazardRespawning = false;
+        }
+        quiet.Add(s); coming[s] = h.StartCoroutine(h.HazardRespawn());
     }
+    private static readonly Dictionary<Slot, Coroutine> coming = new();
     private static bool Floor(Vector2 p) => Physics2D.Raycast(p, Vector2.down, 8f, 1 << 8);
     private static Slot Firm(Slot s) => Coop.Slots.Find(o => o != s && o.Alive && o.HasSafe && !o.Hero.cState.hazardDeath && !o.Hero.cState.hazardRespawning && Floor(o.Safe));
 
@@ -592,7 +648,7 @@ public static class Rules {
             Revive(health); s.Back = 1f;
             PlayerData.instance.hazardRespawnLocation = at;
             quiet.Add(s);
-            s.Hero.StartCoroutine(s.Hero.HazardRespawn());
+            coming[s] = s.Hero.StartCoroutine(s.Hero.HazardRespawn());
         });
         Views.StartAt(s, near);
         Plugin.Log.LogInfo("Player " + (s.Id + 1) + " is back");
@@ -615,11 +671,12 @@ public static class Rules {
     private static bool Within(Bounds b, Slot s) { var p = s.Hero.transform.position; return p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y; }
 
     /// Between the doors that are going to close.
-    private static bool Fenced(Slot s, float level) {
+    private static bool Fenced(Slot s, float level) => Fenced((Vector2) s.Hero.transform.position, level);
+    private static bool Fenced(Vector2 at, float level) {
         if (doors == null) { doors = new List<Vector2>(); foreach (var p in PlayMakerFSM.FsmList) if (p != null && p.gameObject.name.StartsWith("Battle Gate")) doors.Add(p.transform.position); }
-        float l = float.MaxValue, r = float.MinValue, x = s.Hero.transform.position.x;
+        float l = float.MaxValue, r = float.MinValue, x = at.x;
         foreach (var d in doors) if (Mathf.Abs(d.y - level) < 14f) { l = Mathf.Min(l, d.x); r = Mathf.Max(r, d.x); }
-        return r - l > 8f && x > l + 1f && x < r - 1f && Mathf.Abs(s.Hero.transform.position.y - level) < 14f;
+        return r - l > 8f && x > l + 1f && x < r - 1f && Mathf.Abs(at.y - level) < 14f;
     }
     private static List<Vector2> doors;
 
@@ -634,19 +691,40 @@ public static class Rules {
     }
 
     /// Somebody has walked into a place where a fight starts. False: not yet, somebody is missing.
-    public static bool EnterArena(Slot s, GameObject arena, bool body) {
+    public static bool EnterArena(Slot s, GameObject arena, bool body, GameObject machine = null) {
         if (Plugin.Arenas.Value != ArenaRule.WaitForEverybody || gm.GameState != GameState.PLAYING) return true;
         if (s.State != Presence.Active) return false;
+        if (machine == null) machine = arena;
+        if (let.TryGetValue(machine, out var since) && (Time.time < since + 10f || gates >= since)) return true;
         var c = arena.GetComponent<Collider2D>();
         var area = c != null ? c.bounds : new Bounds(s.Hero.transform.position, Vector3.one);
         if (Coop.Slots.Exists(o => o != s && Living(o) && !Arrived(o, area))) {
-            if (body) Park(s, new Exit { Key = "fight", Fight = true, Area = area, Side = GatePosition.door });
+            if (body) Park(s, new Exit { Key = "fight", Fight = true, Arena = machine, Area = area, Side = GatePosition.door });
             return false;
         }
-        gathered = Time.time;
-        foreach (var o in Coop.Slots) if (o.State == Presence.Waiting) Appear(o, o.Hero.transform.position);
+        Gather(machine, area, s);
         return true;
     }
+
+    // Some look twice, like the chapel whose hatch has to shut first, or the Father of the Flame, who shuts the gates and
+    // begins further in: whoever has been let in isn't asked again.
+    private static readonly Dictionary<GameObject, float> let = new();
+    private static Bounds ring; // where the last fight begins
+
+    /// Everybody is there. Who came up through a hatch may have waited below it, and has to be let in as well.
+    private static void Gather(GameObject arena, Bounds area, Slot by) {
+        gathered = Time.time; ring = area;
+        if (arena != null) let[arena] = Time.time;
+        foreach (var o in Coop.Slots) {
+            if (o.State != Presence.Waiting) continue;
+            bool inside = Within(area, o);
+            Appear(o, inside ? o.Hero.transform.position : by.Hero.transform.position);
+            if (!inside) { o.Hero.rb2d.linearVelocity = by.Hero.rb2d.linearVelocity; Views.StartAt(o, by); } // or they fall back through it
+        }
+    }
+    /// Left outside, on the other side of a floor or a wall, when a fight begins that everybody had come to.
+    private static bool ShutOut(Slot s, Slot by) => s.State == Presence.Active && Time.time - gathered < 12f && Within(ring, by) && !Within(ring, s)
+        && Physics2D.Linecast(by.Hero.transform.position, s.Hero.transform.position, 1 << 8).collider != null;
 
     private static Rect extent;
     private static int roomOf;
@@ -673,7 +751,10 @@ public static class Rules {
     /// The one who was missing may have died or left: let somebody walk in again.
     private static void WatchArena() {
         var w = Coop.Slots.Find(o => o.State == Presence.Waiting && o.Exit.Fight);
-        if (w != null && w.Timer > 0.3f && !Coop.Slots.Exists(o => o != w && Living(o) && !Arrived(o, w.Exit.Area))) Appear(w, w.Hero.transform.position);
+        if (w != null && w.Timer > 0.3f && !Coop.Slots.Exists(o => o != w && Living(o) && !Arrived(o, w.Exit.Area))) {
+            if (Coop.Slots.Find(o => o != w && o.State == Presence.Active) is { } by) Gather(w.Exit.Arena, w.Exit.Area, by);
+            else Appear(w, w.Hero.transform.position);
+        }
     }
 
     /// Gates shut for a fight: nobody stays outside.
@@ -681,11 +762,13 @@ public static class Rules {
         if (Time.time - gates < 2f) return;
         gates = Time.time;
         var by = climber ?? Fighter();
+        if (climber == null && Time.time - gathered < 12f && !Within(ring, by) && Coop.Slots.Find(s => s.Alive && Within(ring, s)) is { } first) by = first;
         if (!by.Alive) return;
         Wake();
         float level = by.Hero.transform.position.y;
         bool walled = climber == null && Fenced(by, level); // the floors of a tower that shut below them
         foreach (var s in Coop.Slots) {
+            if (climber == null && s != by && s.Hero != null && ShutOut(s, by)) { Appear(s, by.Hero.transform.position); Views.StartAt(s, by); continue; }
             if (s == by || s.Hero == null || climber == null && Fenced(s, level) || climber != null && s.Hero.transform.position.y > level - 1.5f || climber == null && !walled && Vector2.Distance(s.Hero.transform.position, by.Hero.transform.position) < 10f && s.State != Presence.Waiting && !Between(walls, s, by)) continue;
             Vector2 to = by.HasSafe && Vector2.Distance(by.Safe, by.Hero.transform.position) < 8f && (!walled || Fenced(by, level)) ? by.Safe : by.Hero.transform.position;
             if (s.State == Presence.Dead) { if (Helpable) { s.Hero.transform.position = new Vector3(to.x, to.y, s.Hero.transform.position.z); s.Safe = to; } }
@@ -770,9 +853,11 @@ public static class Rules {
 
     public static void Tick() {
         var lead = Coop.Slots[0];
-        if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; foreach (var s in Coop.Slots) s.HasSafe = false; }
+        if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; let.Clear(); SafetyNet.NewRoom(); foreach (var s in Coop.Slots) s.HasSafe = false; }
         Jump();
         WatchArena();
+        // Whoever they were waiting for went down or left the game.
+        if (Coop.Playing && !Coop.Slots.Exists(s => s.State is Presence.Active or Presence.Following)) CheckExits();
         Unwell(lead);
         // Holding Up to help doesn't look up as well, nor does it right after that.
         foreach (var s in Coop.Slots) if (s.Helping && s.Hero != null) {
@@ -797,6 +882,7 @@ public static class Rules {
                         else if (by != null && Settled(s)) { PutDown(s, by); break; }
                     }
                     if (Coop.Playing) Routing.Loosen(s);
+                    SafetyNet.Tick(s);
                     s.Stuck = Coop.Playing && Routing.Abandoned(s) ? s.Stuck + Time.deltaTime : 0f;
                     if (s.Stuck > 3f) {
                         s.Stuck = 0f;
@@ -901,8 +987,10 @@ public static class Rules {
     // ---- player 1's privileges ---------------------------------------------------------------
 
     /// Somebody else's Hornet getting up doesn't mean that the room has begun.
+    /// Nor does player 1 coming back from spikes, unless the room changed in the meantime: then this is their way in, and without it
+    /// the game would go on waiting for them, with everybody else outside and no way out.
     [HarmonyPatch(typeof(GameManager), nameof(GameManager.FinishedEnteringScene))]
-    private static class EnteredPatch { private static bool Prefix() => !Coop.Joined || Coop.Cur == 0 && !quiet.Contains(Coop.Slots[0]); }
+    private static class EnteredPatch { private static bool Prefix() => !Coop.Joined || Coop.Cur == 0 && (gm.GameState == GameState.ENTERING_LEVEL || !quiet.Contains(Coop.Slots[0])); }
 
     /// The game tells only its one Hornet that a room has begun.
     [HarmonyPatch(typeof(HeroController), nameof(HeroController.SceneInit))]

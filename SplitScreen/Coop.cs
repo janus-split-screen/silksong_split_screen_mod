@@ -233,6 +233,8 @@ public static class Coop {
         As(s, s.Hero.SceneInit);
         Rules.Hide(s);
         Plugin.Log.LogInfo($"Player {s.Id + 1} joined on {s.Pad?.Name ?? "no controller"}");
+        // One controller that is there twice would move two players.
+        Plugin.Log.LogInfo("Controllers: " + string.Join(", ", Controls.InOrder().ConvertAll(d => $"{d.Name} ({d.DeviceStyle}, {d.GetType().Name})")));
     }
 
     /// Called from HeroController.Awake of a Hornet that is being loaded: from here on it is the current one.
@@ -268,6 +270,7 @@ public static class Coop {
         Scripts.Forget(s.Hero, Slots[0].Hero);
         Slots.Remove(s);
         for (int i = 0; i < Slots.Count; i++) Slots[i].Index = i;
+        if (s.Hero != null) { Routing.Excuse(s); Routing.Release(s.Hero, Slots[0].Hero); }
         if (s.Hero != null) UnityEngine.Object.Destroy(s.Hero.gameObject);
         s.Actions?.Destroy();
         Plugin.Log.LogInfo($"Player {s.Id + 1} left");
@@ -282,13 +285,13 @@ public static class Coop {
         }
     }
 
-    /// Whoever is left at an exit goes through it, but not behind the pause menu in which the other one was removed.
+    /// Whoever is left at an exit can go through it by themselves, but not behind the pause menu in which the other one was removed.
     private static IEnumerator GoOn() {
         while (gm != null && gm.GameState != GameState.PLAYING && gm.GameState != GameState.MAIN_MENU) yield return null;
         if (Joined || Slots[0].State != Presence.Waiting) yield break;
-        // Nobody watches the entrance to a fight for a lone player.
-        if (Playing && Slots[0].Exit is not { Fight: true }) Rules.CheckExits();
-        else { if (Slots[0].Hero != null) Rules.Appear(Slots[0], Slots[0].Hero.transform.position); Slots[0].State = Presence.Active; }
+        // Where they wait is next to the exit. Nothing here moves a lone player back into the room.
+        if (Slots[0].Hero != null) Rules.Appear(Slots[0], Slots[0].Hero.transform.position);
+        Slots[0].State = Presence.Active;
     }
 
     public static void LeaveAll() {
@@ -367,7 +370,7 @@ public static class Look {
             if (c == null) return;
             string n = c.name; // "Hornet Boss Cln" is somebody else
             bool part = shared.Contains(n);
-            if (!part && (!(n == "Knight" || n.StartsWith("Hornet")) || n.Contains("CrestWeapon") || n.Contains("Boss"))) return;
+            if (!part && !(n == "Crest Get Cln" && __instance.name.Contains("Hornet")) && (!(n == "Knight" || n.StartsWith("Hornet")) || n.Contains("CrestWeapon") || n.Contains("Boss"))) return;
             if (__instance.GetComponent<HeroController>() == null && __instance.TryGetComponent<Renderer>(out var r)) doubles.Add(new Double { Renderer = r, Shared = part ? __instance : null });
         }
     }

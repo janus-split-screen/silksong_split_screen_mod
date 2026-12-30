@@ -104,6 +104,7 @@ public static class Routing {
 
     /// Whose context a script runs in, and whether it is a part of them.
     private static Slot Whose(MonoBehaviour m, bool seek, out bool part) {
+        if (m == null) { part = false; return null; } // told something after it was destroyed, which the game doesn't mind
         var t = m.transform;
         part = true;
         if (Coop.Of(t) is { } s) return s;
@@ -325,13 +326,26 @@ public static class Routing {
     }
     public static bool Pinned(Slot s) => pins.Exists(b => b.Pin == s) && Held(s);
 
+    /// The machines that are busy with them.
+    public static IEnumerable<Fsm> Holders(Slot s) {
+        if (s.Talker is Fsm g && g.GameObject != null) yield return g;
+        foreach (var p in PlayMakerFSM.FsmList) if (p != null && p.Fsm != s.Talker && bindings.TryGetValue(p.Fsm, out var b) && b.Pin == s) yield return p.Fsm;
+    }
+    /// Nothing holds them any more.
+    public static void Release(Slot s) {
+        foreach (var b in pins.Where(b => b.Pin == s).ToList()) { b.Pin = null; pins.Remove(b); }
+        s.Talker = null; grips.Remove(s); s.Lost = 0f;
+    }
+
     /// What held a Hornet is gone and nothing else is busy with them: nobody would ever let them go.
     public static bool Abandoned(Slot s) {
         if (!Held(s)) return false;
         if (s.Talker is InteractableBase i && (i == null || !i.gameObject.activeInHierarchy)) return true;
         if (s.Talker is not Fsm g) return false;
         // Back to looking out for somebody who comes near: it has forgotten whom it holds.
-        bool idle = g.ActiveStateName is "In Range" or "Out Of Range" || g.Name.StartsWith("Bench Control") && g.ActiveStateName is "Idle" or "Inert";
+        // The same when it has been switched off, though what it is part of stays.
+        bool idle = g.ActiveStateName is "In Range" or "Out Of Range" || g.Name.StartsWith("Bench Control") && g.ActiveStateName is "Idle" or "Inert"
+            || g.ActiveState == null || g.FsmComponent != null && !g.FsmComponent.enabled;
         if (!idle && g.GameObject != null && g.GameObject.activeInHierarchy) return false;
         return !pins.Exists(b => b.Pin == s && b.At != null && b.At.gameObject.activeInHierarchy && (!idle || b.At.gameObject != g.GameObject));
     }
@@ -534,6 +548,14 @@ public static class Routing {
         private static readonly HashSet<int> personal = new() { EventRegisterEvents.FsmCancel, EventRegisterEvents.HeroSurfaceEnter, EventRegisterEvents.HeroSurfaceExit, EventRegisterEvents.HeroHazardDeath, EventRegisterEvents.HeroHazardWaterDeath, EventRegisterEvents.HeroDamaged, EventRegisterEvents.HeroDamagedExtra, EventRegisterEvents.AddBlueHealth, EventRegisterEvents.AddQueuedBlueHealth };
     }
 
+    /// There is one quick map on the screen. It stays open until the last one who is looking at it puts it away.
+    [HarmonyPatch(typeof(EventRegister), nameof(EventRegister.SendEvent), typeof(int), typeof(GameObject))]
+    private static class MapPatch {
+        private static readonly int open = "OPEN QUICK MAP".GetHashCode(), close = "CLOSE QUICK MAP".GetHashCode();
+        private static bool Prefix(int eventNameHash) => eventNameHash != open && eventNameHash != close || !Coop.Joined || !Coop.Playing || Sender < 0 || !Coop.Slots.Exists(s => s.Index != Sender && Reads(s));
+        private static bool Reads(Slot s) => s.Alive && FSMUtility.LocateFSM(s.Hero.gameObject, "Map Control")?.ActiveStateName is "Open Map" or "Map Idle" or "Walk Left" or "Walk Right" or "Turn L?" or "Turn R?";
+    }
+
     /// Hornets tell "the" HUD that they have been healed. Opening and closing is copied by Panel.
     [HarmonyPatch(typeof(Fsm), nameof(Fsm.BroadcastEventToGameObject), typeof(GameObject), typeof(FsmEvent), typeof(FsmEventData), typeof(bool), typeof(bool))]
     private static class HudPatch {
@@ -704,7 +726,7 @@ public static class Routing {
             if (!Coop.Joined || __0 == null || __instance.gameObject.OwnerOption == OwnerDefaultOption.UseOwner || Coop.Of(__0.transform) is not { } who || !Arena(__instance.Fsm)) return true;
             if (!__originalMethod.Name.Contains((int) __instance.trigger == (int) PlayMakerUnity2d.Trigger2DType.OnTriggerEnter2D ? "Enter" : (int) __instance.trigger == (int) PlayMakerUnity2d.Trigger2DType.OnTriggerStay2D ? "Stay" : "none")) return true;
             if (__instance.collideTag is { IsNone: false, Value: { Length: > 0 } tag } && tag != "Untagged" && !__0.CompareTag(tag) || __instance.gameObject.GameObject.Value is not { } place || place == null) return true;
-            return Rules.EnterArena(who, place, who.Hero.transform == __0.transform);
+            return Rules.EnterArena(who, place, who.Hero.transform == __0.transform, __instance.Fsm.GameObject);
         }
     }
 
@@ -799,6 +821,7 @@ public static class Routing {
         private static void Prefix(MonoBehaviour __instance, ref System.Collections.IEnumerator routine) {
             if (!Coop.Joined || routine == null || Coop.Wrapped(routine)) return;
             var type = routine.GetType(); var from = routine;
+            Note(from, type);
             if (type.DeclaringType == typeof(GameManager)) {
                 if (type.Name.StartsWith("<PlayerDeadFromHazard>")) routine = Coop.Wrap(Coop.Current, Rules.HazardAlone(Coop.Current));
                 return; // the others move everybody
@@ -824,6 +847,30 @@ public static class Routing {
         }
     }
     private static readonly ConditionalWeakTable<System.Collections.IEnumerator, System.Collections.IEnumerator> wrapped = new();
+
+    // Coroutines keep the Hornet they began with in their own variables, like the black thread that lies in wait for them.
+    private static readonly List<WeakReference> routines = new();
+    private static readonly Dictionary<Type, FieldInfo[]> kept = new();
+    private static void Note(System.Collections.IEnumerator routine, Type type) {
+        if (!kept.TryGetValue(type, out var fields))
+            kept[type] = fields = type.Assembly != typeof(HeroController).Assembly ? Array.Empty<FieldInfo>()
+                : AccessTools.GetDeclaredFields(type).Where(f => f.FieldType == typeof(HeroController) || f.FieldType == typeof(Transform) || f.FieldType == typeof(GameObject)).ToArray();
+        if (fields.Length == 0) return;
+        if (routines.Count % 64 == 63) routines.RemoveAll(w => !w.IsAlive);
+        routines.Add(new WeakReference(routine));
+    }
+
+    /// Somebody leaves the game: who was waiting for them turns to somebody else.
+    public static void Release(HeroController gone, HeroController stays) {
+        foreach (var w in routines) {
+            if (w.Target is not { } routine) continue;
+            foreach (var f in kept[routine.GetType()]) {
+                var v = f.GetValue(routine);
+                object now = ReferenceEquals(v, gone) ? stays : ReferenceEquals(v, gone.transform) ? stays.transform : ReferenceEquals(v, gone.gameObject) ? stays.gameObject : null;
+                if (now != null) f.SetValue(routine, now);
+            }
+        }
+    }
     [HarmonyPatch(typeof(MonoBehaviour), nameof(MonoBehaviour.StopCoroutine), typeof(System.Collections.IEnumerator))]
     private static class StopPatch { private static void Prefix(ref System.Collections.IEnumerator routine) { if (routine != null && wrapped.TryGetValue(routine, out var w)) routine = w; } }
 
@@ -897,6 +944,21 @@ public static class Routing {
             if (over) continue;
             p.Fsm.Event(p.AnimationCompleteEvent);
             p.Finish();
+        }
+    }
+    /// Somebody has left the game while a scene waited for a movement of theirs, which will never end now.
+    public static void Excuse(Slot gone) {
+        var body = gone.Hero.GetComponent<tk2dSpriteAnimator>();
+        foreach (var p in PlayMakerFSM.FsmList.ToArray()) {
+            if (p == null || p.Fsm?.ActiveState is not { } state || p.transform.IsChildOf(gone.Hero.transform) || state.Actions == null) continue;
+            foreach (var a in state.Actions.ToArray()) {
+                if (p.Fsm.ActiveState != state) break;
+                if (a == null || !a.Active || a.Finished) continue;
+                var fields = AccessTools.GetDeclaredFields(a.GetType());
+                if (!fields.Exists(f => f.FieldType == typeof(tk2dSpriteAnimator) && ReferenceEquals(f.GetValue(a), body))) continue;
+                foreach (var f in fields) if (f.FieldType == typeof(FsmEvent) && f.GetValue(a) is FsmEvent e && p.Fsm.ActiveState == state) p.Fsm.Event(e);
+                a.Finish();
+            }
         }
     }
     /// The same with any other movement of theirs. The game has made a second version of this step that does it by itself, but still uses the first in many places.
