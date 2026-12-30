@@ -100,6 +100,25 @@ public class Panel {
         }
     }
 
+    private static Vector3? home; private static Slot speaker; private static Vector2 shift; private static bool parted;
+    /// The name of whom somebody talks to goes into their part of the screen. Those of places stay where they are.
+    public static void Name(Camera hud) {
+        var a = ManagerSingleton<AreaTitle>.UnsafeInstance;
+        if (a == null) return;
+        var t = a.transform; home ??= t.localPosition;
+        if (hud == null) { t.localPosition = home.Value; speaker = null; return; }
+        var f = a.gameObject.activeInHierarchy ? ActionHelpers.GetGameObjectFsm(a.gameObject, "Area Title Control") : null;
+        bool npc = f != null && f.FsmVariables.FindFsmBool("NPC Title").Value;
+        if (!npc) { speaker = null; shift = Vector2.zero; }
+        else if ((speaker == null || parted != Views.Visible) && (Routing.Talking ?? speaker) is { } s) {
+            bool right = f.FsmVariables.FindFsmBool("Display Right").Value;
+            speaker = s; parted = Views.Visible; shift = Views.Corner(s, right);
+            // Away from the corner of the screen there is no display to stand above.
+            if (shift.y > 0f && all.Exists(p => p.mount != null && p.slot.Id == (right ? 3 : 2))) shift.y -= 2.9f;
+        }
+        t.position = t.parent.TransformPoint(home.Value) + (Vector3) (shift * (hud.orthographicSize / Views.HY));
+    }
+
     private void Remove() {
         all.Remove(this);
         if (mount == null) return;

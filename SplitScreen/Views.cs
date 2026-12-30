@@ -492,6 +492,7 @@ public static class Views {
         if (!moved) game = main.transform.position;
         LookForFollowers();
         Solve();
+        Panel.Name(hud);
         Widen(Zoom.Now);
         Look.Tint();
         Lights(); Secrets();
@@ -537,6 +538,22 @@ public static class Views {
         if (Visible) Followers();
         compositor.Follow(main, hud);
         Overlays.Draw(main, hud, shown, pictures, Visible);
+    }
+
+    /// How far something in a lower corner of the screen has to move to be in that corner of somebody's part.
+    public static Vector2 Corner(Slot who, bool right) {
+        if (!Visible || who == null || who.Weight <= 0f) return Vector2.zero;
+        const float w = 10f, h = 4f; // room for a name
+        float m = right ? -1f : 1f;
+        bool Has(float x, float y) {
+            var p = new Vector2(m * x, y);
+            if (grid) return groups.Exists(g => g.Members.Contains(who) && p.x >= g.Cell.xMin && p.x <= g.Cell.xMax && p.y >= g.Cell.yMin && p.y <= g.Cell.yMax);
+            return Coop.Slots.Exists(o => o.Weight > 0f && !Differ(o, who) && Coop.Slots.TrueForAll(x => x == o || x.Weight <= 0f || Side(o, x, p) >= -0.01f));
+        }
+        for (float y = -HY; y <= HY - h; y += 0.5f)
+            for (float x = -HX; x <= HX - w; x += 0.5f)
+                if (Has(x, y) && Has(x + w, y) && Has(x, y + h) && Has(x + w, y + h)) return new Vector2(m * (x + HX), y + HY);
+        return Vector2.zero;
     }
 
     private static FollowCamera[] followers;
@@ -593,7 +610,12 @@ public static class Views {
         // and stretched so that it reaches as far beyond each of them as beyond somebody alone.
         Vector2 low = s.Focus, high = s.Focus; int n = 0;
         float hidden = 1f;
-        foreach (var o in Coop.Slots) if (o.Weight > 0f && !Differ(o, s)) { low = Vector2.Min(low, o.Focus); high = Vector2.Max(high, o.Focus); n++; hidden = Mathf.Min(hidden, o.Secret); }
+        foreach (var o in Coop.Slots) if (o.Weight > 0f) {
+            if (!Differ(o, s)) { n++; hidden = Mathf.Min(hidden, o.Secret); }
+            // As the pictures part it draws in little by little: half of the screen would go dark at once.
+            var at = Vector2.Lerp(o.Focus, s.Focus, Differ(o, s) ? (o.View - s.View).magnitude / HX : 0f);
+            low = Vector2.Min(low, at); high = Vector2.Max(high, at);
+        }
         Blackout(n == 0 ? 1f : hidden);
         Cover(s, n == 0, n == 0 ? 1f : hidden);
         foreach (var o in Coop.Slots) {
@@ -692,6 +714,7 @@ public static class Views {
         Widen(1f);
         Uncover();
         Overlays.Release();
+        Panel.Name(null);
         Ours = Visible = false;
         GiveBack();
         if (GameCameras.instance != null) GameCameras.instance.tk2dCam.ZoomFactor = 1f;
