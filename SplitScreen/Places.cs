@@ -151,6 +151,15 @@ public static class Places {
         }
     }
 
+    /// A treadmill changes its speed as they run, and tells only the one who got on last.
+    [HarmonyPatch(typeof(ConveyorBelt), "UpdateHero")]
+    private static class BeltSpeedPatch {
+        private static void Postfix(ConveyorBelt __instance) {
+            if (!Coop.Joined || __instance.vertical || !__instance.TryGetComponent(out Collider2D belt)) return;
+            foreach (var s in Coop.Slots) if (s.Alive && s.Hero != __instance.hc && s.Hero.cState.onConveyor && s.Hero.col2d.IsTouching(belt)) s.Hero.SetConveyorSpeed(__instance.speed * __instance.speedMultiplier);
+        }
+    }
+
     /// A belt knows one rider. Whoever steps off has to be let go of, and another one who stays on it takes their place.
     [HarmonyPatch(typeof(ConveyorBelt), "OnCollisionExit2D")]
     private static class BeltPatch {
