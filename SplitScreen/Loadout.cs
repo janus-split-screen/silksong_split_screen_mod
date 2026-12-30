@@ -203,33 +203,18 @@ public class Loadout {
     [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.ResetPreviousCrest))]
     private static class ResetPatch { private static void Postfix() => Others(_ => ToolItemManager.ResetPreviousCrest()); }
 
-    /// The story puts something on "the" Hornet: the curse, the rags of the Slab, the crests of a memory. On all of them, and
-    /// off again. A crest somebody has found and binds to is only theirs.
+    /// The story puts something on "the" Hornet: a new crest, the curse, the rags of the Slab, the crests of a memory. On all
+    /// of them, and off again. A better version of a crest is different: whoever wears the old one gets it (Fit).
     [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.AutoEquip), typeof(ToolCrest), typeof(bool), typeof(bool))]
     private static class StoryPatch {
-        private static void Postfix(ToolCrest crest, bool markTemp, bool removeTools) {
+        // Asked beforehand: taking something off names no crest, and the game fills in the one from before.
+        private static void Prefix(ToolCrest crest, bool markTemp, out bool __state) => __state = crest != null && (markTemp || crest.IsHidden || crest.IsBaseVersion);
+        private static void Postfix(ToolCrest crest, bool markTemp, bool removeTools, bool __state) {
             if (!On || busy) return;
-            if (crest != null && (markTemp || crest.IsHidden)) Others(_ => ToolItemManager.AutoEquip(crest, markTemp, removeTools));
+            if (__state) Others(_ => ToolItemManager.AutoEquip(crest, markTemp, removeTools));
             else Others(s => { if (PlayerData.instance.IsCurrentCrestTemp || Hidden(PlayerData.instance.CurrentCrestID)) ToolItemManager.AutoEquip(null, false, false); });
         }
     }
-    /// A shrine loads its room anew before it hands over the crest, and by then nobody knows who has bound to it.
-    private static (ToolCrest Crest, int Id) won;
-    [HarmonyPatch(typeof(HutongGames.PlayMaker.Actions.ShowToolCrestUIMsg), nameof(HutongGames.PlayMaker.Actions.ShowToolCrestUIMsg.OnEnter))]
-    private static class WonPatch { private static void Prefix(HutongGames.PlayMaker.Actions.ShowToolCrestUIMsg __instance) { if (On) won = (__instance.Crest.Value as ToolCrest, Coop.Current.Id); } }
-    [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.AutoEquip), typeof(ToolCrest), typeof(bool), typeof(bool))]
-    private static class WinnerPatch {
-        [HarmonyPriority(Priority.First)]
-        private static void Prefix(ToolCrest crest, bool markTemp, out int __state) {
-            __state = -1;
-            if (!On || busy || crest == null || markTemp || crest != won.Crest) return;
-            won.Crest = null;
-            if (Coop.ById(won.Id) is not { Hero: not null } s || s.Index == Coop.Cur) return;
-            __state = Coop.Cur; Coop.Use(s.Index);
-        }
-        private static void Finalizer(int __state) { if (__state >= 0 && __state < Coop.Slots.Count) Coop.Use(__state); }
-    }
-
     /// A new skill is put in place for whoever has found it, and for whoever has none there.
     [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.AutoEquip), typeof(ToolItem))]
     private static class SkillPatch {

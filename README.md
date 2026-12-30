@@ -17,7 +17,7 @@ This mod lets you play Hollow Knight: Silksong in Split-Screen with up to 4 play
 
 - Players can join and leave mid-game at any time. Join by pressing "Start" with a second controller.
 - Each player gets a unique color.
-- Each player can wear a different crest, with their own tools and skills. Everything you find is shared.
+- Each player can wear a different crest, with their own tools and skills. Everything you find is shared, and a newly found crest is put on everybody.
 - Each player can have their own controller buttons: pause with your own controller, then go to Options > Controller > Remap Controls.
 - The camera dynamically splits as players walk apart. This even works for up to four players!
 - Zoom in/out easily.
