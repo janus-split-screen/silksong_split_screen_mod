@@ -1029,10 +1029,18 @@ public static class Rules {
     [HarmonyPatch(typeof(InputHandler), "Update")]
     private static class PausePatch {
         // Start on a free controller means joining, so this comes before the game sees the button.
-        private static bool Prefix(out bool __state) { Controls.Tick(); __state = GameManager.UnsafeInstance is { GameState: GlobalEnums.GameState.PLAYING }; return !Controls.Swallow; }
-        private static void Postfix(InputHandler __instance, bool __state) {
+        private static bool Prefix(out (bool Playing, bool Held) __state) {
+            Controls.Tick();
+            // Nobody pauses over an open inventory. What says so is with whoever has opened it, and the game asks player 1.
+            bool held = Coop.Joined && PlayerData.instance is { isInventoryOpen: true, disablePause: false } && Coop.Slots.Exists(s => s.Index != Coop.Cur && s.Vitals.DisablePause);
+            if (held) PlayerData.instance.disablePause = true;
+            __state = (GameManager.UnsafeInstance is { GameState: GlobalEnums.GameState.PLAYING }, held);
+            return !Controls.Swallow;
+        }
+        private static void Postfix(InputHandler __instance, (bool Playing, bool Held) __state) {
             if (Coop.Joined) foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null) Coop.As(s, __instance.UpdateButtonQueueing);
-            Controls.WatchPause(__instance, __state);
+            Controls.WatchPause(__instance, __state.Playing);
+            if (__state.Held) PlayerData.instance.disablePause = false;
         }
     }
 }

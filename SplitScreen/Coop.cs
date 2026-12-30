@@ -233,6 +233,8 @@ public static class Coop {
         // Starting up, a Hornet heals itself.
         if (s.Before is { } was) As(s, () => { var d = PlayerData.instance; d.health = was.Health; d.healthBlue = was.HealthBlue; d.damagedBlue = was.DamagedBlue; d.damagedPurple = was.DamagedPurple; d.silk = was.Silk; d.silkParts = was.SilkParts; });
         As(s, s.Hero.SceneInit);
+        // The HUD says only once that its spool is there, and silk hearts refill nothing before that.
+        s.Hero.hasSilkSpoolAppeared |= Slots[0].Hero.hasSilkSpoolAppeared;
         Rules.Hide(s);
         Plugin.Log.LogInfo($"Player {s.Id + 1} joined on {s.Pad?.Name ?? "no controller"}");
         // One controller that is there twice would move two players.

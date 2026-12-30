@@ -117,7 +117,7 @@ public class Loadout {
         var first = Coop.Slots[0].Gear; first.Read(PlayerData.instance);
         foreach (var s in Coop.Slots) if (s.Index > 0 && s.Gear != null && s.Gear.Fit(first)) s.Gear.Renew();
         // Also what has changed without the game saying so, but not while somebody is still choosing.
-        if (!PlayerData.instance.isInventoryOpen && Coop.Slots.Find(s => s.Index > 0 && s.Hero != null && s.Gear is { told: false }) is { } late) Coop.As(late, () => ToolItemManager.SendEquippedChangedEvent());
+        if (!PlayerData.instance.isInventoryOpen && Coop.Slots.Find(s => s.Hero != null && s.Gear is { told: false }) is { } late) Coop.As(late, () => ToolItemManager.SendEquippedChangedEvent());
     }
     private void Renew() { told = false; boundOld = true; cache.Clear(); version = Next(); cursed = Crest == GlobalSettings.Gameplay.CursedCrest.name; }
 
@@ -213,6 +213,23 @@ public class Loadout {
             else Others(s => { if (PlayerData.instance.IsCurrentCrestTemp || Hidden(PlayerData.instance.CurrentCrestID)) ToolItemManager.AutoEquip(null, false, false); });
         }
     }
+    /// A shrine loads its room anew before it hands over the crest, and by then nobody knows who has bound to it.
+    private static (ToolCrest Crest, int Id) won;
+    [HarmonyPatch(typeof(HutongGames.PlayMaker.Actions.ShowToolCrestUIMsg), nameof(HutongGames.PlayMaker.Actions.ShowToolCrestUIMsg.OnEnter))]
+    private static class WonPatch { private static void Prefix(HutongGames.PlayMaker.Actions.ShowToolCrestUIMsg __instance) { if (On) won = (__instance.Crest.Value as ToolCrest, Coop.Current.Id); } }
+    [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.AutoEquip), typeof(ToolCrest), typeof(bool), typeof(bool))]
+    private static class WinnerPatch {
+        [HarmonyPriority(Priority.First)]
+        private static void Prefix(ToolCrest crest, bool markTemp, out int __state) {
+            __state = -1;
+            if (!On || busy || crest == null || markTemp || crest != won.Crest) return;
+            won.Crest = null;
+            if (Coop.ById(won.Id) is not { Hero: not null } s || s.Index == Coop.Cur) return;
+            __state = Coop.Cur; Coop.Use(s.Index);
+        }
+        private static void Finalizer(int __state) { if (__state >= 0 && __state < Coop.Slots.Count) Coop.Use(__state); }
+    }
+
     /// A new skill is put in place for whoever has found it, and for whoever has none there.
     [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.AutoEquip), typeof(ToolItem))]
     private static class SkillPatch {
@@ -252,9 +269,9 @@ public class Loadout {
     }
     [HarmonyPatch(typeof(ToolItemManager), "ClearToolCache")]
     private static class ClearPatch { private static void Prefix() { if (On) foreach (var s in Coop.Slots) s.Gear?.cache.Clear(); } }
-    /// Something to throw that a scene hands out takes the place of everybody's tools.
+    /// Something to throw that a scene hands out takes the place of everybody's tools, and they get theirs back with it.
     [HarmonyPatch(typeof(ToolItemManager), nameof(ToolItemManager.SetCustomToolOverride), typeof(ToolItem), typeof(int?))]
-    private static class HandedPatch { private static void Postfix() { if (On) foreach (var s in Coop.Slots) if (s.Index != Coop.Cur && s.Gear != null) s.Gear.boundOld = true; } }
+    private static class HandedPatch { private static void Postfix() { if (On) foreach (var s in Coop.Slots) if (s.Index != Coop.Cur && s.Gear != null) { s.Gear.boundOld = true; s.Gear.told = false; } } } // or their display keeps the old ones
 
     /// Only whoever has changed something hears of it. Hornet lets go of what a crest had built up then, which would take
     /// the others by surprise in the middle of a fight.
