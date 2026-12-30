@@ -372,7 +372,10 @@ public static class Rules {
                 s.Rest = body && s.State == Presence.Dead ? s.Timer : body ? s.Rest : 0f;
                 s.Fallen = s.Brought = body; s.Back = body ? 0f : s.Back; s.Rest2 = 0f;
             }
-            if (by != lead || lead.State != Presence.Active) {
+            bool sunk = false;
+            changes++;
+            if (!wiped) foreach (var s in Coop.Slots) if (Recall(s) && s == lead) sunk = true;
+            if (by != lead || lead.State != Presence.Active || sunk) {
                 if (wiped) { lead.State = Presence.Active; lead.Hero.rb2d.simulated = true; Box(lead.Hero, true); lead.Hero.cState.dead = true; } // only the dead are given new health
                 else {
                     var right = by.Hero.cState.facingRight;
@@ -528,11 +531,27 @@ public static class Rules {
     [HarmonyPatch(typeof(HeroController), nameof(HeroController.HazardRespawnReset))]
     private static class SurfacePatch { private static void Postfix(HeroController __instance) { if (Coop.Of(__instance) is { } s) s.InHazard = false; } }
 
+    /// The room changes while somebody is on their way back from spikes: they come along, instead of being put back somewhere in the new room.
+    private static bool Recall(Slot s) {
+        var h = s.Hero;
+        if (h == null || !(s.InHazard || h.cState.hazardDeath || h.cState.hazardRespawning || h.doingHazardRespawn)) return false;
+        if (coming.TryGetValue(s, out var way) && way != null) h.StopCoroutine(way);
+        coming.Remove(s); quiet.Remove(s);
+        Surface(s);
+        h.doingHazardRespawn = h.cState.hazardRespawning = h.cState.hazardDeath = false;
+        return true;
+    }
+    private static int changes; // of the room
+
     public static IEnumerator HazardAlone(Slot s) {
+        int here = changes;
+        if (!s.Hero.cState.hazardDeath) yield break; // the room has changed since
         s.InHazard = true;
         yield return new WaitForSeconds(0.35f);
+        if (here != changes) yield break;
         { int was = Routing.Sender; Routing.Sender = -1; try { EventRegister.SendEvent(EventRegisterEvents.HazardFade); } finally { Routing.Sender = was; } }
         yield return new WaitForSeconds(0.35f);
+        if (here != changes) yield break;
         Reload();
         if (s.State != Presence.Active) { Surface(s); yield break; }
         // The old place may be gone, or no longer safe: then back to somebody who stands well.
@@ -947,8 +966,10 @@ public static class Rules {
     // ---- player 1's privileges ---------------------------------------------------------------
 
     /// Somebody else's Hornet getting up doesn't mean that the room has begun.
+    /// Nor does player 1 coming back from spikes, unless the room changed in the meantime: then this is their way in, and without it
+    /// the game would go on waiting for them, with everybody else outside and no way out.
     [HarmonyPatch(typeof(GameManager), nameof(GameManager.FinishedEnteringScene))]
-    private static class EnteredPatch { private static bool Prefix() => !Coop.Joined || Coop.Cur == 0 && !quiet.Contains(Coop.Slots[0]); }
+    private static class EnteredPatch { private static bool Prefix() => !Coop.Joined || Coop.Cur == 0 && (gm.GameState == GameState.ENTERING_LEVEL || !quiet.Contains(Coop.Slots[0])); }
 
     /// The game tells only its one Hornet that a room has begun.
     [HarmonyPatch(typeof(HeroController), nameof(HeroController.SceneInit))]
