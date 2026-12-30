@@ -12,7 +12,7 @@ public enum Toughness { Off, Light, Normal, Hard }
 public enum ExitRule { WaitForEverybody, FirstPlayer }
 public enum Divider { Diagonal, Straight }
 
-[BepInPlugin("splitscreen.coop", "Split Screen", "0.6.0")]
+[BepInPlugin("splitscreen.coop", "Split Screen", "0.6.1")]
 public class Plugin : BaseUnityPlugin {
     public static ManualLogSource Log;
     public static ConfigEntry<bool> KeyboardOnly, OwnTools, Split, DynamicZoom, CheckUpdates;
