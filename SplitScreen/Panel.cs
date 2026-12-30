@@ -153,7 +153,7 @@ public class Panel {
         if (!Coop.Playing || slot.State == Presence.Following || Time.time < born + 4f) return;
         // The display follows announcements. If one went missing, put it right.
         foreach (var (f, n) in masks) {
-            if (f == null || PlayerData.instance.IsAnyCursed) continue;
+            if (f == null || Loadout.Cursed(slot)) continue;
             int most = PlayerData.instance.CurrentMaxHealth;
             string now = f.ActiveStateName;
             bool whole = now is "Idle" or "Frosted Idle" or "Salted Idle";

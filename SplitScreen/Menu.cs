@@ -60,6 +60,8 @@ public static class Menu {
         Toggle("Zoom out automatically", Plugin.DynamicZoom);
         Add(buttons[0], () => Lang.T("Player colours"), () => page == 1, _ => { page = 2; Refresh(0); });
         colours = items.Count - 1;
+        Toggle("Own crests and tools", Plugin.OwnTools);
+        for (int i = 1; i < Coop.Max; i++) { int id = i; Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T("Buttons of {0}", Launch.Name(id)), Lang.T(Buttons.Own(Coop.ById(id)) ? "Their own" : "Like player 1")), () => page == 1 && Coop.ById(id) != null, _ => { Buttons.Switch(Coop.ById(id)); Refresh(-1); }, true); }
         Toggle("Player 1 uses keyboard only", Plugin.KeyboardOnly, () => Controls.Waiting ? Lang.T(" (no free controller)") : "");
         for (int i = 0; i < Coop.Max; i++) { int id = i; Cycle(() => Launch.Name(id), Plugin.Cloaks[id], Enum.GetNames(typeof(Cloak)), () => page == 2 && Coop.ById(id) != null); }
         Add(buttons[0], () => Lang.T("Back"), () => page > 0, _ => Back());

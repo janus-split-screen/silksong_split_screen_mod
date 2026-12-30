@@ -15,7 +15,8 @@ public enum Divider { Diagonal, Straight }
 [BepInPlugin("splitscreen.coop", "Split Screen", "0.5.3")]
 public class Plugin : BaseUnityPlugin {
     public static ManualLogSource Log;
-    public static ConfigEntry<bool> KeyboardOnly, Split, DynamicZoom, CheckUpdates;
+    public static ConfigEntry<bool> KeyboardOnly, OwnTools, Split, DynamicZoom, CheckUpdates;
+    public static readonly ConfigEntry<string>[] Buttons = new ConfigEntry<string>[Coop.Max];
     public static readonly ConfigEntry<Cloak>[] Cloaks = new ConfigEntry<Cloak>[Coop.Max];
     public static ConfigEntry<DeathRule> Death;
     public static ConfigEntry<ExitRule> Exits;
@@ -31,6 +32,8 @@ public class Plugin : BaseUnityPlugin {
         KeyboardOnly = Config.Bind("Players", "Player 1 uses keyboard only", false, "Frees player 1's controller for somebody else.");
         var first = new[] { Cloak.Red, Cloak.Blue, Cloak.Green, Cloak.Gold };
         for (int i = 0; i < Coop.Max; i++) Cloaks[i] = Config.Bind("Players", $"Cloak of player {i + 1}", first[i], "While several play.");
+        OwnTools = Config.Bind("Players", "Everybody has their own crest and tools", true, "What has been found is shared either way. Off: all wear what player 1 wears.");
+        for (int i = 1; i < Coop.Max; i++) Buttons[i] = Config.Bind("Players", $"Buttons of player {i + 1}", "", "Empty: the same as player 1. They change them in the game's controller options, after opening the pause menu themselves.");
         Death = Config.Bind("Rules", "When a player goes down", DeathRule.Revive, "Revive: they lie where they fell until somebody next to them holds Up, which splits that player's masks between the two. They also get up when somebody rests, and with one mask when a fight starts in a room the others have carried them to. Respawn: the same, but they also come back by themselves after a while. WaitForBench: only when somebody rests, or in the next room. Restart: everybody dies, as in the normal game.");
         RespawnDelay = Config.Bind("Rules", "Seconds until a dead player returns", 8f, new ConfigDescription("Only for Respawn.", new AcceptableValueRange<float>(1f, 60f)));
         Exits = Config.Bind("Rules", "Leaving a room", ExitRule.WaitForEverybody, "WaitForEverybody: all players have to choose the same exit. FirstPlayer: whoever leaves takes everybody along.");

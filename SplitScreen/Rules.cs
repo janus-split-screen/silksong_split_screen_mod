@@ -333,7 +333,7 @@ public static class Rules {
             var side = __instance.GetGatePosition();
             var c = s.Hero.cState;
             bool right = s.Hero.transform.localScale.x < 0f != c.isBackSprinting;
-            if (c.recoiling || c.isInCutsceneMovement || c.isBinding && !s.Hero.IsShamanCrestEquipped() || s.Hero.BlockSceneTransition || side == GatePosition.right && !right || side == GatePosition.left && right) return true; // only bumped into it
+            if (c.recoiling || c.isInCutsceneMovement || c.isBinding && Loadout.CrestOf(s) != "Spell" || s.Hero.BlockSceneTransition || side == GatePosition.right && !right || side == GatePosition.left && right) return true; // only bumped into it
             string key = __instance.targetScene + "/" + __instance.entryPoint;
             if (!Apart(s, key)) return true;
             Park(s, new Exit { Key = key, Area = __instance.collider.bounds, Side = side });
@@ -1003,8 +1003,14 @@ public static class Rules {
         }
     }
 
-    [HarmonyPatch(typeof(GameManager), "SaveGame", typeof(int), typeof(System.Action<bool>), typeof(bool), typeof(AutoSaveName))]
+    [HarmonyPatch]
     private static class SavePatch {
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() {
+            yield return AccessTools.Method(typeof(GameManager), "SaveGame", new[] { typeof(int), typeof(System.Action<bool>), typeof(bool), typeof(AutoSaveName) });
+            yield return AccessTools.Method(typeof(GameManager), nameof(GameManager.CreateSaveGameData)); // restore points
+            yield return AccessTools.Method(typeof(GameManager), nameof(GameManager.GetSaveGameData));
+            yield return AccessTools.Method(typeof(GameManager), nameof(GameManager.FixUpSaveState));
+        }
         private static void Prefix(out int __state) { __state = Coop.Cur; if (Coop.Joined) Coop.Use(0); }
         private static void Finalizer(int __state) { if (Coop.Joined) Coop.Use(__state); }
     }
@@ -1023,10 +1029,10 @@ public static class Rules {
     [HarmonyPatch(typeof(InputHandler), "Update")]
     private static class PausePatch {
         // Start on a free controller means joining, so this comes before the game sees the button.
-        private static bool Prefix() { Controls.Tick(); return !Controls.Swallow; }
-        private static void Postfix(InputHandler __instance) {
+        private static bool Prefix(out bool __state) { Controls.Tick(); __state = GameManager.UnsafeInstance is { GameState: GlobalEnums.GameState.PLAYING }; return !Controls.Swallow; }
+        private static void Postfix(InputHandler __instance, bool __state) {
             if (Coop.Joined) foreach (var s in Coop.Slots) if (s.Index > 0 && s.Actions != null) Coop.As(s, __instance.UpdateButtonQueueing);
-            Controls.WatchPause(__instance);
+            Controls.WatchPause(__instance, __state);
         }
     }
 }
