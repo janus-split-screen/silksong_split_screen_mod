@@ -383,11 +383,13 @@ public static class Rules {
             bool sunk = false;
             changes++;
             foreach (var s in Coop.Slots) if (Recall(s) && s == lead) sunk = !wiped;
+            // Swimming, one only leaves to the side. Otherwise a scene takes everybody along while player 1 is in the water somewhere.
+            if (!wiped && info.HeroLeaveDirection is not (GatePosition.left or GatePosition.right)) Dry(lead);
             if (by != lead || lead.State != Presence.Active || sunk) {
                 if (wiped) { lead.State = Presence.Active; lead.Hero.rb2d.simulated = true; Box(lead.Hero, true); lead.Hero.cState.dead = true; } // only the dead are given new health
                 else {
                     var right = by.Hero.cState.facingRight;
-                    Coop.As(lead, () => { if (lead.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } water) { water.ExitWaterRegionIfInside(); lead.Hero.exitedSwimming = false; } }); // whoever swims expects to come out swimming
+                    Dry(lead);
                     Appear(lead, by.Hero.transform.position);
                     lead.Hero.renderer.forceRenderingOff = lead.Fallen; // the game needs them to walk in, but nobody has to see that
                     if (by.Hero.enterWithoutInput) { lead.Hero.enterWithoutInput = true; by.Hero.enterWithoutInput = false; }
@@ -409,6 +411,10 @@ public static class Rules {
             quiet.Clear();
             Coop.Use(0);
             return true;
+        }
+        /// Whoever leaves swimming expects to come out swimming, and would walk on for good, looking for the water.
+        private static void Dry(Slot lead) {
+            if (lead.Hero != null && lead.Hero.GetComponent<HeroWaterController>() is { IsInWater: true } water) Coop.As(lead, () => { water.ExitWaterRegionIfInside(); lead.Hero.exitedSwimming = false; });
         }
         private static void Finalizer(int __state) { if (Coop.Joined) Coop.Use(__state); }
     }
