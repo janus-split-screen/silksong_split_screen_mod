@@ -113,6 +113,8 @@ public static class Controls {
         var p1 = gm.inputHandler.inputActions;
         if (p1.LastInputType is BindingSourceType.KeyBindingSource or BindingSourceType.MouseBindingSource)
             foreach (var a in p1.Actions) if (a.IsPressed) { keyboardUsed = Time.realtimeSinceStartup; break; }
+        if (first != null && !first.IsAttached && Coop.Joined) { idle = new(InOrder().FindAll(d => !Taken(d))); lostAt = Time.realtimeSinceStartup; }
+        if (!Coop.Joined || first is { IsAttached: true }) idle = null;
         if (first != null && (!first.IsAttached || Taken(first))) { first = null; owed = true; } // unplugged, or somebody else's since player 1 took the keyboard
         if (!started) { started = true; alone = KeyboardOnly; }
         if (alone != KeyboardOnly) { alone = KeyboardOnly; if (!alone) { owed = first == null; given = true; } }
@@ -121,7 +123,10 @@ public static class Controls {
         // Whoever lost theirs comes first. Otherwise the one in use right now, as when it has just changed the option.
         else if (owed && !Coop.Slots.Exists(s => s.Index > 0 && s.Pad is { IsAttached: false })) {
             InputDevice next = null;
-            foreach (var d in InputManager.Devices) if (d.IsAttached && !Taken(d) && (next == null || Touched(d) || d.Action1.IsPressed)) next = d;
+            foreach (var d in InputManager.Devices) {
+                bool held = Touched(d) || d.Action1.IsPressed || Start(d);
+                if (d.IsAttached && !Taken(d) && (held || next == null && idle?.Contains(d) != true)) next = d;
+            }
             if (next != null) { first = next; owed = false; padUsed = Time.realtimeSinceStartup; Plugin.Log.LogInfo($"{Launch.Name(0)} has {first.Name}"); }
         }
         // From a launcher, player 1 has the first one.
@@ -163,10 +168,13 @@ public static class Controls {
 
     /// Pause once when somebody's controller goes away.
     private static float pause;
+    // Player 1's has gone away. These lay around meanwhile, and are only theirs if somebody picks one up: their own may come back.
+    private static HashSet<InputDevice> idle; private static float lostAt;
     private static void WatchLost() {
         foreach (var s in Coop.Slots) {
-            if (s.Index == 0 || s.Pad == null) continue;
-            if (s.Pad.IsAttached) s.PadLost = s.PadPause = false;
+            if (s.Index > 0 && s.Pad == null) continue;
+            // Player 1 may be playing with the keyboard.
+            if (s.Index == 0 ? idle == null || KeyboardOnly || keyboardUsed > Mathf.Min(padUsed, lostAt) : s.Pad.IsAttached) s.PadLost = s.PadPause = false;
             else if (!s.PadLost && Coop.Playing) { s.PadLost = s.PadPause = true; Plugin.Log.LogInfo($"Player {s.Id + 1} lost their controller"); }
             // The game doesn't pause at any time, like while a scene is playing. Then as soon as it does.
             if (!s.PadPause) continue;
