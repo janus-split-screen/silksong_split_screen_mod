@@ -73,4 +73,25 @@ public static class Ammo {
     private static class FailedPatch {
         private static bool Prefix(ToolHudIcon __instance) => !Coop.Joined || (Panel.OwnerOf(__instance.transform) ?? Coop.Slots[0]) == Coop.Current;
     }
+
+    /// Only so many tacks and the like may lie about, and the oldest break. Everybody's own, not those of the others.
+    private class Thrower { public Slot Slot; }
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ToolItemLimiter, Thrower> throwers = new();
+    [HarmonyPatch(typeof(ToolItemLimiter), "RecordSpawn")]
+    private static class ThrownPatch { private static void Postfix(ToolItemLimiter __instance) { if (Coop.Joined) throwers.GetOrCreateValue(__instance).Slot = Coop.Current; } }
+    [HarmonyPatch(typeof(ToolItemLimiter), nameof(ToolItemLimiter.ReportToolUsed))]
+    private static class LimitPatch {
+        private static void Prefix(ToolItem thrownTool, out System.Collections.Generic.List<ToolItemLimiter> __state) {
+            __state = null;
+            if (!Coop.Joined || !ToolItemLimiter._lookup.TryGetValue(thrownTool, out var all)) return;
+            __state = new(all.ActiveLimiters);
+            foreach (var t in __state) if (throwers.TryGetValue(t, out var by) && by.Slot != Coop.Current && Coop.Slots.Contains(by.Slot)) all.ActiveLimiters.Remove(t);
+        }
+        // Back in their places, without what has broken.
+        private static void Finalizer(ToolItem thrownTool, System.Collections.Generic.List<ToolItemLimiter> __state) {
+            if (__state == null || !ToolItemLimiter._lookup.TryGetValue(thrownTool, out var all)) return;
+            all.ActiveLimiters.Clear();
+            foreach (var t in __state) if (t != null && t.activeNode != null) t.activeNode = all.ActiveLimiters.AddLast(t);
+        }
+    }
 }
