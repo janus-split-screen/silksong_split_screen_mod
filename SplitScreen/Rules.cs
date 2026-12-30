@@ -816,6 +816,8 @@ public static class Rules {
         if (room != gm.sceneName) { room = gm.sceneName; sickness = null; look = 0f; trails.Clear(); doors = null; moved = false; Star = null; gathered = -99f; let.Clear(); SafetyNet.NewRoom(); foreach (var s in Coop.Slots) s.HasSafe = false; }
         Jump();
         WatchArena();
+        // Whoever they were waiting for went down or left the game.
+        if (Coop.Playing && !Coop.Slots.Exists(s => s.State is Presence.Active or Presence.Following)) CheckExits();
         Unwell(lead);
         // Holding Up to help doesn't look up as well, nor does it right after that.
         foreach (var s in Coop.Slots) if (s.Helping && s.Hero != null) {
