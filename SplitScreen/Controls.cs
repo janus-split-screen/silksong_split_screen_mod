@@ -33,11 +33,99 @@ public static class Controls {
         foreach (var a in from.Actions) {
             var b = to.GetPlayerActionByName(a.Name);
             b.ClearBindings();
+            // Confirm and cancel depend on the controller, not on whose set is copied.
+            if (a == from.MenuSubmit || a == from.MenuCancel) continue;
             foreach (var x in a.Bindings) if (x is DeviceBindingSource d) b.AddBinding(new DeviceBindingSource(d.Control));
         }
+        var pad = to.Device;
+        to.MenuSubmit.AddBinding(new DeviceBindingSource(ConfirmOn(pad, true)));
+        to.MenuCancel.AddBinding(new DeviceBindingSource(ConfirmOn(pad, false)));
         // The game sets these up for the controller of player 1 only, who may be using the keyboard.
         if (to.OpenInventory.Bindings.Count == 0) to.OpenInventory.AddBinding(new DeviceBindingSource(InputControlType.Select));
         if (to.Pause.Bindings.Count == 0) to.Pause.AddBinding(new DeviceBindingSource(InputControlType.Start));
+        // Not every controller has something called Select or Start, a DualShock 4 has neither.
+        // The touchpad comes first, as prompts show the first one there is.
+        if (pad.DeviceStyle is InputDeviceStyle.PlayStation4 or InputDeviceStyle.PlayStation5) to.OpenInventory.AddBinding(new DeviceBindingSource(InputControlType.TouchPadButton));
+        to.OpenInventory.AddBinding(new DeviceBindingSource(InputControlType.LeftCommand));
+        to.Pause.AddBinding(new DeviceBindingSource(InputControlType.RightCommand));
+    }
+
+    // ---- whose kind of controller ------------------------------------------------------------
+
+    /// The kind the game would take this controller for, as in InputHandler.SetActiveGamepadType.
+    private static GamepadType TypeOf(InputDevice d) {
+        if (d == null || d == InputDevice.Null) return gm.inputHandler.activeGamepadType;
+        switch (d.DeviceStyle) {
+            case InputDeviceStyle.Xbox360: return GamepadType.XBOX_360;
+            case InputDeviceStyle.XboxOne: return GamepadType.XBOX_ONE;
+            case InputDeviceStyle.XboxSeriesX: return GamepadType.XBOX_SERIES_X;
+            case InputDeviceStyle.PlayStation3: return GamepadType.PS3_WIN;
+            case InputDeviceStyle.PlayStation4: return GamepadType.PS4;
+            case InputDeviceStyle.PlayStation5: return GamepadType.PS5;
+            case InputDeviceStyle.NintendoSwitch: return GamepadType.SWITCH_PRO_CONTROLLER;
+        }
+        var name = d.Name.ToLowerInvariant();
+        return name.Contains("xbox one") ? GamepadType.XBOX_ONE : name.Contains("xbox series") ? GamepadType.XBOX_SERIES_X
+            : name.Contains("switch") ? GamepadType.SWITCH_PRO_CONTROLLER : name.Contains("ps4") ? GamepadType.PS4
+            : name.Contains("ps5") ? GamepadType.PS5 : GamepadType.XBOX_360;
+    }
+
+    /// The button that confirms on this controller, or the one that cancels.
+    private static InputControlType ConfirmOn(InputDevice pad, bool confirm) =>
+        confirm != (Platform.Current.GetAcceptRejectInputStyle(TypeOf(pad)) == Platform.AcceptRejectInputStyles.JapaneseStyle) ? InputControlType.Action1 : InputControlType.Action2;
+
+    /// The game has one kind of controller, that of whoever pressed something last, and sets up the buttons anew when
+    /// that changes, which also loses the press. With several players it stays player 1's.
+    [HarmonyPatch]
+    private static class KindPatch {
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new System.Reflection.MethodBase[] { AccessTools.Method(typeof(InputHandler), "ControllerActivated"), AccessTools.Method(typeof(InputHandler), "ControllerAttached") };
+        private static bool Prefix(InputHandler __instance, InputDevice inputDevice) {
+            if (!Coop.Joined) return true;
+            var mine = PadOf(Coop.Slots[0]);
+            // Without one of their own, whichever comes first will do.
+            return mine != null ? inputDevice == mine : __instance.activeGamepadType == GamepadType.NONE;
+        }
+    }
+
+    /// Whoever the interface is for just now.
+    private static Slot Viewer => gm.isPaused && Coop.Pauser != null && Coop.Slots.Contains(Coop.Pauser) ? Coop.Pauser
+        : Routing.Talking ?? (PlayerData.instance.isInventoryOpen ? Routing.Opener : null) ?? Coop.Current;
+    private static GamepadType shown;
+
+    /// Button pictures, and which of them stands for confirming, are those of the viewer's controller.
+    [HarmonyPatch]
+    private static class ViewerPatch {
+        private static IEnumerable<System.Reflection.MethodBase> TargetMethods() => new System.Reflection.MethodBase[] {
+            AccessTools.Method(typeof(UIButtonSkins), "GetButtonSkinFor", new[] { typeof(InputControlType) }),
+            AccessTools.PropertyGetter(typeof(InventoryItemButtonPromptData), nameof(InventoryItemButtonPromptData.MenuAction)),
+            AccessTools.Method(typeof(InputModuleBinder), "BindAndApplyActions") };
+        private static void Prefix(out GamepadType? __state) {
+            __state = null;
+            if (!Coop.Joined || gm == null || gm.inputHandler == null || PadOf(Viewer) is not { } pad) return;
+            __state = gm.inputHandler.activeGamepadType;
+            gm.inputHandler.activeGamepadType = TypeOf(pad);
+        }
+        private static void Finalizer(GamepadType? __state) { if (__state is { } was) gm.inputHandler.activeGamepadType = was; }
+    }
+
+    /// Prompts for confirming and cancelling ask player 1's buttons which those are.
+    [HarmonyPatch(typeof(InputHandler), nameof(InputHandler.GetButtonBindingForAction))]
+    private static class ConfirmPromptPatch {
+        private static void Postfix(InputHandler __instance, PlayerAction action, ref InputControlType __result) {
+            if (!Coop.Joined || action == null || gm == null) return;
+            bool confirm = action.Name == __instance.inputActions.MenuSubmit.Name;
+            if (!confirm && action.Name != __instance.inputActions.MenuCancel.Name) return;
+            if (PadOf(Viewer) is { } pad) __result = ConfirmOn(pad, confirm);
+        }
+    }
+
+    private static void WatchKind() {
+        var ih = gm.inputHandler;
+        // Somebody else may have pressed something last before they joined.
+        if (Coop.Joined && Coop.Cur == 0 && PadOf(Coop.Slots[0]) is { } mine && ih.activeGamepadType != TypeOf(mine)) ih.ControllerActivated(mine);
+        // What is on the screen already changes its pictures when somebody else's turn comes.
+        var now = Coop.Joined && PadOf(Viewer) is { } pad ? TypeOf(pad) : ih.activeGamepadType;
+        if (now != shown) { shown = now; ih.SendRefreshEvent(); }
     }
 
     /// The game sets up the buttons when a controller is touched for the first time, and people can change them in the options.
@@ -114,7 +202,10 @@ public static class Controls {
     public static void Tick() {
         if (gm.inputHandler == null) return;
         Buttons.Tick();
+        WatchKind();
         var p1 = gm.inputHandler.inputActions;
+        // The pause menu listens to everybody through these, and theirs may have no button called Start.
+        if (Coop.Joined && Coop.Cur == 0) p1.Pause.AddBinding(new DeviceBindingSource(InputControlType.RightCommand));
         if (p1.LastInputType is BindingSourceType.KeyBindingSource or BindingSourceType.MouseBindingSource)
             foreach (var a in p1.Actions) if (a.IsPressed) { keyboardUsed = Time.realtimeSinceStartup; break; }
         if (first != null && !first.IsAttached && Coop.Joined) { idle = new(InOrder().FindAll(d => !Taken(d))); lostAt = Time.realtimeSinceStartup; }
@@ -157,7 +248,7 @@ public static class Controls {
         foreach (var d in InputManager.Devices) {
             if (!Free(d) || !Start(d)) continue;
             var lost = Coop.Slots.Find(s => s.Index > 0 && !s.Pad.IsAttached);
-            if (lost != null) { lost.Pad = d; lost.PadLost = false; lost.Actions.Device = d; Plugin.Log.LogInfo($"Player {lost.Id + 1} continues on {d.Name}"); }
+            if (lost != null) { lost.Pad = d; lost.PadLost = false; lost.Actions.Device = d; Renew(lost); Plugin.Log.LogInfo($"Player {lost.Id + 1} continues on {d.Name}"); }
             else if (!Coop.Playing || !Coop.Join(d)) continue;
             if (!not.Contains(d)) not.Add(d); // this press must not pause the game as well
             swallow = Time.frameCount + 1;
