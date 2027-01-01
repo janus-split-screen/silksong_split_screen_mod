@@ -268,7 +268,10 @@ public static class Places {
     private static class BathPatch { private static void Postfix(UnMaggotRegion __instance) { if (!(__instance.maggotRegion && __instance.maggotRegion.IsActive)) baths.Add(__instance); } }
     private static bool Bathes(UnMaggotRegion b, Slot s) => b != null && b.isActiveAndEnabled && s.State == Presence.Active && s.Hero != null && (b.surfaceWater ? Regions.Swims(b.surfaceWater, s) : Has(b.alertRange, s));
     [HarmonyPatch(typeof(UnMaggotRegion), nameof(UnMaggotRegion.IsInsideAny), MethodType.Getter)]
-    private static class BathedPatch { private static void Postfix(ref bool __result) { if (__result && Coop.Joined) __result = baths.Any(b => Bathes(b, Coop.Current)); } }
+    private static class BathedPatch {
+        private static bool Prepare() => typeof(UnMaggotRegion).GetProperty("IsInsideAny") != null; // not in 1.1.33404
+        private static void Postfix(ref bool __result) { if (__result && Coop.Joined) __result = baths.Any(b => Bathes(b, Coop.Current)); }
+    }
     /// The bath itself washes one at a time, and stops when anybody gets out.
     private static void Wash() {
         baths.RemoveWhere(b => b == null);
