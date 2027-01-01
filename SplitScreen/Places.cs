@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -122,6 +123,43 @@ public static class Places {
                 return false;
             }
             return true;
+        }
+    }
+
+    /// A lift called from afar jumps most of the way to spare the wait. With others in the game somebody may be on it
+    /// or looking at it, so it drops there fast instead.
+    [HarmonyPatch]
+    private static class CallPatch {
+        private static readonly ConditionalWeakTable<LiftControl, StrongBox<(float Y, int Frame)>> called = new();
+
+        /// Heard before the game's own listener, which moves the lift.
+        [HarmonyPatch(typeof(LiftControl), "Awake"), HarmonyPrefix]
+        private static void Listen(LiftControl __instance, LiftControl.LiftStop[] ___stops) {
+            foreach (var stop in ___stops)
+                foreach (var plate in stop.CallPlates)
+                    if (plate != null) plate.Activated += () => called.GetOrCreateValue(__instance).Value = (__instance.transform.position.y, Time.frameCount);
+        }
+
+        [HarmonyPatch(typeof(LiftControl), "MoveRoutine"), HarmonyPostfix]
+        private static void Move(LiftControl __instance, ref IEnumerator __result) {
+            if (Coop.Joined) __result = Drop(__instance, __result);
+        }
+
+        private static IEnumerator Drop(LiftControl lift, IEnumerator then) {
+            var t = lift.transform;
+            if (called.TryGetValue(lift, out var was) && was.Value.Frame == Time.frameCount && Mathf.Abs(t.position.y - was.Value.Y) > 0.1f) {
+                float to = t.position.y, speed = 0f;
+                var moved = AccessTools.Method(typeof(LiftControl), "PositionUpdated");
+                t.SetPositionY(was.Value.Y);
+                while (t.position.y != to) {
+                    // About as Hornet falls, so that somebody on top stays with it.
+                    speed = Mathf.Min(speed + 60f * Time.deltaTime, 25f);
+                    t.SetPositionY(Mathf.MoveTowards(t.position.y, to, speed * Time.deltaTime));
+                    moved.Invoke(lift, null);
+                    yield return null;
+                }
+            }
+            while (then.MoveNext()) yield return then.Current;
         }
     }
 

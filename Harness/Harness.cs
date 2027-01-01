@@ -95,7 +95,7 @@ public class Harness : BaseUnityPlugin {
         Reply("done");
     }
 
-    public static FakePad AddPad() { var p = new FakePad(Pads.Count); Pads.Add(p); InputManager.AttachDevice(p); return p; }
+    public static FakePad AddPad(InputDeviceStyle style = InputDeviceStyle.Xbox360, InputControlType start = InputControlType.Start) { var p = new FakePad(Pads.Count, style, start); Pads.Add(p); InputManager.AttachDevice(p); return p; }
 
     /// Screenshot of the finished frame. Use as: yield return Harness.Shot(path);
     public static IEnumerator Shot(string path) {
@@ -119,9 +119,11 @@ public class FakePad : InputDevice {
         ('D', InputControlType.RightTrigger), ('U', InputControlType.LeftTrigger), ('L', InputControlType.RightBumper), ('M', InputControlType.LeftBumper),
         ('S', InputControlType.Start), ('K', InputControlType.Select), ('R', InputControlType.RightStickButton), ('8', InputControlType.DPadUp), ('2', InputControlType.DPadDown) };
 
-    public FakePad(int n) : base("Test Pad " + n) {
-        DeviceClass = InputDeviceClass.Controller; DeviceStyle = InputDeviceStyle.Xbox360;
-        foreach (var (_, t) in map) AddControl(t, t.ToString());
+    private readonly InputControlType start;
+
+    public FakePad(int n, InputDeviceStyle style, InputControlType start) : base("Test Pad " + n) {
+        DeviceClass = InputDeviceClass.Controller; DeviceStyle = style; this.start = start;
+        foreach (var (c, t) in map) AddControl(c == 'S' ? start : t, t.ToString());
         AddControl(InputControlType.LeftStickLeft, "LL"); AddControl(InputControlType.LeftStickRight, "LR");
         AddControl(InputControlType.LeftStickUp, "LU"); AddControl(InputControlType.LeftStickDown, "LD");
         AddControl(InputControlType.RightStickLeft, "RL"); AddControl(InputControlType.RightStickRight, "RR");
@@ -131,7 +133,7 @@ public class FakePad : InputDevice {
     public void Set(float x, float y, string held = "") { X = x; Y = y; Held = held; }
 
     public override void Update(ulong tick, float dt) {
-        foreach (var (c, t) in map) UpdateWithState(t, Held.IndexOf(c) >= 0, tick, dt);
+        foreach (var (c, t) in map) UpdateWithState(c == 'S' ? start : t, Held.IndexOf(c) >= 0, tick, dt);
         UpdateLeftStickWithValue(new Vector2(X, Y), tick, dt);
         UpdateRightStickWithValue(new Vector2(RX, RY), tick, dt);
     }

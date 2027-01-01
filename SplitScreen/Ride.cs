@@ -5,6 +5,7 @@ using UnityEngine.Video;
 namespace SplitScreen;
 
 /// Riding the bell beast is a film, with a red Hornet in it. This lays the cloak over it in the colour of whoever asked for the ride.
+/// The Seaswimmer's journey is the same kind of film with nobody to be seen in it.
 public static class Ride {
     // Where in the film the cloak can be, from the bottom left. Nothing else there is pinkish red.
     private static readonly Rect part = new(0.28f, 0.40f, 0.34f, 0.36f);
@@ -19,7 +20,7 @@ public static class Ride {
     private static long frame;
 
     [HarmonyPatch(typeof(FastTravelCutscene), "Start")]
-    private static class FilmPatch { private static void Prefix(FastTravelCutscene __instance) { Clear(); if (__instance is StagTravel) film = __instance; } }
+    private static class FilmPatch { private static void Prefix(FastTravelCutscene __instance) { Clear(); if (__instance is StagTravel && __instance.cinematicType == FastTravelCutscene.CinematicTypes.Normal) film = __instance; } }
 
     public static void Frame() {
         if (film == null) {

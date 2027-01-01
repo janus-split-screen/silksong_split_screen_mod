@@ -338,6 +338,7 @@ public static class Scripts {
     private static bool speaking; private static float silence;
     private static bool Reading => DialogueBox._instance is { } b && b != null && b.isDialogueRunning && (b.isPrintingText || b.waitingToAdvance || silence < 1f);
     public static void Speak() {
+        Thaw();
         silence = DialogueBox._instance is { } b && b != null && b.isDialogueRunning && !b.isPrintingText && !b.waitingToAdvance ? silence + Time.deltaTime : 0f;
         if (speeches.Count == 0 || Reading) return;
         var next = speeches[0]; speeches.RemoveAt(0);
@@ -350,6 +351,28 @@ public static class Scripts {
         if (s == null || !Coop.Slots.Contains(s) || t == null || Blocking is not { } i || i == null) return false;
         return t.IsChildOf(i.transform) || i.transform.IsChildOf(t);
     }
+    /// A line of Hornet's own stops the animation of whoever is "the" Hornet just then, and the end of the talk
+    /// can be about somebody else. Whoever is left out would stay frozen in one pose, moving about like that.
+    [HarmonyPatch(typeof(HeroTalkAnimation), nameof(HeroTalkAnimation.ExitConversation))]
+    private static class TalkEndPatch {
+        private static void Postfix() {
+            if (Coop.Joined) foreach (var s in Coop.Slots) if (s.Index != Coop.Cur) Untalk(s);
+        }
+    }
+    private static void Untalk(Slot s) {
+        if (s.Hero != null && s.Hero.GetComponent<HeroTalkAnimation>() is { hasControl: true } t) Coop.As(s, t.OnEndAnimEnd);
+    }
+    private static readonly Dictionary<Slot, float> loose = new();
+    /// The same for a talk that never ends for them: nobody walks about while what they say moves them.
+    private static void Thaw() {
+        if (DialogueBox._instance is { } b && b != null && (b.isDialogueRunning || b.isBoxOpen)) { loose.Clear(); return; }
+        foreach (var s in Coop.Slots) {
+            if (s.Hero == null || s.State != Presence.Active || s.Hero.controlReqlinquished || s.Hero.HasAnimationControl) { loose.Remove(s); continue; }
+            loose.TryGetValue(s, out float held);
+            if ((loose[s] = held + Time.deltaTime) > 1f) { loose.Remove(s); Untalk(s); }
+        }
+    }
+
     /// Being hit ends a conversation, but only one's own.
     [HarmonyPatch(typeof(InteractManager), "OnHeroInterrupted")]
     private static class InterruptPatch { private static bool Prefix() => !Coop.Joined || Engaged == null || (Routing.Sender >= 0 ? Routing.Sender : Coop.Cur) == Engaged.Index; }

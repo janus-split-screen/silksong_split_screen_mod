@@ -87,6 +87,7 @@ public class Slot {
     public int Silk => Coop.Cur == Index ? PlayerData.instance.silk : Vitals.Silk;
 
     // Owned by Views.
+    public Vector2 Steady; public float Height, Climbing, Looked; // where the views and the line take the player to be: see Views.Steadied
     public Vector2 Focus, Cam, Vel, View, Lag, Site, Aim;
     public float Dim; // their part of the screen goes dark, as after spikes
     public float Look, Ahead; // which way they look, and face
@@ -334,7 +335,7 @@ public enum Cloak { Red, Orange, Gold, Lime, Green, Teal, Blue, Purple, Pink, Gr
 public static class Look {
     private static readonly float[] hues = { 0f, 0.08f, 0.15f, 0.25f, 0.42f, 0.5f, 0.66f, 0.75f, 0.84f, 0f };
     private static readonly Color[] bright = { new(1f, 0.5f, 0.5f), new(1f, 0.68f, 0.4f), new(1f, 0.85f, 0.4f), new(0.82f, 0.95f, 0.4f), new(0.5f, 1f, 0.6f), new(0.4f, 0.95f, 0.85f), new(0.55f, 0.72f, 1f), new(0.76f, 0.6f, 1f), new(1f, 0.6f, 0.95f), new(0.82f, 0.82f, 0.82f) };
-    private static readonly int hue = Shader.PropertyToID("_HueShift"), grey = Shader.PropertyToID("_Desaturation");
+    private static readonly int hue = Shader.PropertyToID("_HueShift"), grey = Shader.PropertyToID("_Desaturation"), thread = Shader.PropertyToID("_BlackThreadAmount");
 
     public static float Hue(Cloak c) => hues[(int) c];
 
@@ -349,14 +350,16 @@ public static class Look {
         foreach (var s in Coop.Slots) if (s.Hero != null && s.Hero.TryGetComponent<MeshRenderer>(out var r)) Paint(r, Plugin.Cloaks[s.Id].Value);
         for (int i = doubles.Count - 1; i >= 0; i--) {
             var d = doubles[i];
-            if (d.Renderer == null) { doubles.RemoveAt(i); continue; }
+            if (d.Renderer == null) { doubles.RemoveAt(i); seen.RemoveWhere(x => x == null); continue; }
             if (!d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) { d.Slot = null; continue; }
-            if (d.Shared != null && !Shows(d.Shared.CurrentSprite?.name)) { if (d.Slot != null) Paint(d.Renderer, Cloak.Red); d.Slot = null; continue; }
+            var marks = d.Shared == null ? null : Marks(d.Shared.Collection);
+            if (d.Shared != null && (marks == null || !Shows(d.Shared.CurrentSprite?.name, marks))) { Paint(d.Renderer, Cloak.Red); d.Slot = null; continue; }
             if (d.Slot == null || !Coop.Slots.Contains(d.Slot)) {
                 var t = d.Renderer.transform;
                 var own = Coop.Of(t);
                 if (own != null && t.name != "Tool Hornet") { doubles.RemoveAt(i); continue; } // themselves, or their blows
-                d.Slot = own ?? Routing.OwnerOf(t) ?? Routing.Talking ?? Coop.Nearest(t.position);
+                // What a trap or a beast draws with Hornet in it has caught somebody, whom the game has taken out of sight.
+                d.Slot = own ?? (d.Shared != null ? Unseen(t.position) : null) ?? Routing.OwnerOf(t) ?? Routing.Talking ?? Coop.Nearest(t.position);
             }
             Paint(d.Renderer, Plugin.Cloaks[d.Slot.Id].Value);
         }
@@ -366,19 +369,70 @@ public static class Look {
     /// Shared: pictures of somebody else, with Hornet only in some of them.
     private class Double { public Renderer Renderer; public Slot Slot; public tk2dSprite Shared; }
     private static readonly List<Double> doubles = new();
-    private static readonly HashSet<string> shared = new() { "Coral Tendril Cln", "Silk Boss Cln", "Phantom Cln", "Lost Lace Cln", "Mite Trap Cln", "Swamp Shaman Cln", "Bone Beast Child Call Cln" };
+    private static readonly HashSet<tk2dSprite> seen = new();
 
-    private static bool Shows(string picture) => picture != null && picture.IndexOf("hornet", StringComparison.OrdinalIgnoreCase) >= 0 && !picture.Contains("flash");
+    /// Traps, beasts and scenes that have Hornet drawn into their own art, and what those pictures are called.
+    private static readonly Dictionary<string, string[]> shared = new() {
+        ["Bay Gull Large Cln"] = new[] { "poop_projectile" },
+        ["Belltown House Cln"] = new[] { "desk_sit", "hornet_sit" },
+        ["Bone Beast Child Call Cln"] = new[] { "hornet", "beastling_call_fail" },
+        ["Coral Clams Cln"] = new[] { "clam_goomba_chomp" },
+        ["Coral Tendril Cln"] = new[] { "hornet" },
+        ["Crest Get Seafarer Cln"] = new[] { "hornet" },
+        ["Dice Game Cln"] = new[] { "hold_idle", "kneel_", "pick_up", "roll", "throw" },
+        ["Dustroach Cln"] = new[] { "attack_grab" },
+        ["Farmer Scissors Cln"] = new[] { "SF_drill_grab", "SF_snap_grab_side" },
+        ["First Weaver Cln"] = new[] { "First_Weaver_Bind_death" },
+        ["Lilypad Plat Cln"] = new[] { "lily_pad_trap_catch" },
+        ["Lost Lace Cln"] = new[] { "hornet", "ll_superjump", "last_dive_cocoon_fall" },
+        ["Mite Trap Cln"] = new[] { "hornet" },
+        ["Phantom Cln"] = new[] { "hornet", "crest_get_return", "parry_recovery_skid" },
+        ["Pirate Prop Cannon Cln"] = new[] { "Pirate_Cannon_Main_Enter" },
+        ["Silk Boss Cln"] = new[] { "hornet", "death_air", "death_ground" },
+        ["Silk Boss DeathEmbrace Cln"] = new[] { "Silk_death_embrace" },
+        ["Slab Cloak Scene Cln"] = new[] { "Fly_Dancer_Extra", "Fly_dancer_Cutscene" },
+        ["Slab Fly Large Cage Cln"] = new[] { "cage_stomp_air_capture" },
+        ["Slab Fly Vomit Cln"] = new[] { "slab_gooped" },
+        ["Spinner Cln"] = new[] { "Spinner_Death_Bind" },
+        ["Sprintmaster Companion Cln"] = new[] { "CB_hornet_hold" },
+        ["Swamp Barnacle Cln"] = new[] { "barnacle_grab" },
+        ["Swamp Shaman Cln"] = new[] { "hornet" },
+        ["Tavern Dice Game Cln"] = new[] { "game_sit" },
+        ["Weaver WebShot Scene Cln"] = new[] { "desk_sit_weaver" },
+        ["Wood Witch Cln"] = new[] { "WW_grab" },
+        ["Wraith Cln"] = new[] { "attack_grab" },
+    };
+    private static readonly string[] hornet = { "hornet" };
+
+    private static string[] Marks(tk2dSpriteCollectionData c) => c == null ? null : shared.TryGetValue(c.name, out var m) ? m : c.name.StartsWith("Hornet") || c.name == "Knight" ? hornet : null;
+
+    private static bool Shows(string picture, string[] marks) => picture != null && !picture.Contains("flash") && Array.Exists(marks, m => picture.IndexOf(m, StringComparison.OrdinalIgnoreCase) >= 0);
+
+    private static Slot Unseen(Vector2 at) {
+        Slot nearest = null;
+        foreach (var s in Coop.Slots)
+            if (s.State == Presence.Active && s.Hero != null && !s.Hero.renderer.enabled && (nearest == null || Vector2.Distance(s.Hero.transform.position, at) < Vector2.Distance(nearest.Hero.transform.position, at))) nearest = s;
+        return nearest;
+    }
+
+    private static void Found(tk2dSprite sprite) {
+        var c = sprite.Collection;
+        if (c == null) return;
+        string n = c.name; // "Hornet Boss Cln" is somebody else
+        bool part = shared.ContainsKey(n);
+        if (!part && !(n == "Crest Get Cln" && sprite.name.Contains("Hornet")) && (!(n == "Knight" || n.StartsWith("Hornet")) || n.Contains("CrestWeapon") || n.Contains("Boss"))) return;
+        if (sprite.GetComponent<HeroController>() == null && sprite.TryGetComponent<Renderer>(out var r) && seen.Add(sprite)) doubles.Add(new Double { Renderer = r, Shared = part ? sprite : null });
+    }
 
     [HarmonyLib.HarmonyPatch(typeof(tk2dSprite), "Awake")]
-    private static class DoublePatch {
-        private static void Postfix(tk2dSprite __instance) {
-            var c = __instance.Collection;
-            if (c == null) return;
-            string n = c.name; // "Hornet Boss Cln" is somebody else
-            bool part = shared.Contains(n);
-            if (!part && !(n == "Crest Get Cln" && __instance.name.Contains("Hornet")) && (!(n == "Knight" || n.StartsWith("Hornet")) || n.Contains("CrestWeapon") || n.Contains("Boss"))) return;
-            if (__instance.GetComponent<HeroController>() == null && __instance.TryGetComponent<Renderer>(out var r)) doubles.Add(new Double { Renderer = r, Shared = part ? __instance : null });
+    private static class DoublePatch { private static void Postfix(tk2dSprite __instance) => Found(__instance); }
+
+    /// An animation may go over to such art only when it catches somebody.
+    [HarmonyLib.HarmonyPatch(typeof(tk2dBaseSprite), nameof(tk2dBaseSprite.SetSprite), typeof(tk2dSpriteCollectionData), typeof(int))]
+    private static class SwitchPatch {
+        private static void Prefix(tk2dBaseSprite __instance, tk2dSpriteCollectionData __0, out bool __state) => __state = __instance.Collection != __0;
+        private static void Postfix(tk2dBaseSprite __instance, bool __state) {
+            if (__state && __instance is tk2dSprite s && s.Collection != null && shared.ContainsKey(s.Collection.name)) Found(s);
         }
     }
 
@@ -386,7 +440,7 @@ public static class Look {
     public static void Entered(Scene room, LoadSceneMode mode) {
         foreach (var root in room.GetRootGameObjects())
             foreach (var r in root.GetComponentsInChildren<SpriteRenderer>(true))
-                if (r.sprite != null && r.name.EndsWith(" Hornet") && Shows(r.sprite.name)) doubles.Add(new Double { Renderer = r });
+                if (r.sprite != null && r.name.EndsWith(" Hornet") && Shows(r.sprite.name, hornet)) doubles.Add(new Double { Renderer = r });
     }
 
     /// The animation puts another of the game's materials there now and then.
@@ -403,6 +457,9 @@ public static class Look {
         if (!own.HasProperty(hue)) own.shader = Dye;
         if (cloak == Cloak.Grey) { own.EnableKeyword("CAN_DESATURATE"); own.SetFloat(grey, 1f); }
         else { own.EnableKeyword("CAN_HUESHIFT"); own.SetFloat(hue, hues[(int) cloak]); }
+        // With silk burning off them after a void attack, the game turns the cloak black, and its shader turns no hues
+        // meanwhile. Until the cloak is nearly black their colour stays, or it would show red on the way there and back.
+        if (own.IsKeywordEnabled("BLACKTHREAD") && own.HasProperty(thread) && own.GetFloat(thread) < 0.8f) own.DisableKeyword("BLACKTHREAD");
         d.From = now; d.To = own;
         r.sharedMaterial = own;
     }

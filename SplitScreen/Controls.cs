@@ -119,6 +119,23 @@ public static class Controls {
         }
     }
 
+    /// Where every controller works, as in the pause menu, the buttons that listen are one player's. Whether a press
+    /// confirms or cancels goes by the controller it was made on.
+    [HarmonyPatch]
+    private static class MenuPressPatch {
+        private static System.Reflection.MethodBase TargetMethod() => AccessTools.Method(typeof(Platform), nameof(Platform.GetMenuAction),
+            new[] { typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool), typeof(bool) });
+        private static void Postfix(ref Platform.MenuActions __result) {
+            if (!Coop.Joined || __result is not (Platform.MenuActions.Submit or Platform.MenuActions.Cancel)) return;
+            if (gm == null || gm.GameState is not (GameState.PAUSED or GameState.CUTSCENE)) return;
+            foreach (var d in InputManager.Devices) {
+                if (!d.Action1.WasPressed && !d.Action2.WasPressed) continue;
+                __result = d.GetControl(ConfirmOn(d, true)).WasPressed ? Platform.MenuActions.Submit : Platform.MenuActions.Cancel;
+                return;
+            }
+        }
+    }
+
     private static void WatchKind() {
         var ih = gm.inputHandler;
         // Somebody else may have pressed something last before they joined.
@@ -193,6 +210,8 @@ public static class Controls {
         }
     }
 
+    private static readonly HashSet<(InputDevice, bool)> reported = new();
+
     private static bool Touched(InputDevice d) => d.LeftStick.Vector.sqrMagnitude > 0.25f || d.DPad.Vector.sqrMagnitude > 0.25f
         || d.Action1.WasPressed || d.Action2.WasPressed || d.Action3.WasPressed || d.Action4.WasPressed;
 
@@ -206,6 +225,12 @@ public static class Controls {
         var p1 = gm.inputHandler.inputActions;
         // The pause menu listens to everybody through these, and theirs may have no button called Start.
         if (Coop.Joined && Coop.Cur == 0) p1.Pause.AddBinding(new DeviceBindingSource(InputControlType.RightCommand));
+        // Alone again it must go, or a controller that wants to join would pause the game instead.
+        else if (!Coop.Joined) p1.Pause.RemoveBinding(new DeviceBindingSource(InputControlType.RightCommand));
+        // For finding out why a controller can't join: what each one is taken for, the first time its buttons for that are used.
+        foreach (var d in InputManager.Devices)
+            if (d.CommandWasPressed && reported.Add((d, d == first)))
+                Plugin.Log.LogInfo($"{d.Name} ({d.DeviceStyle}): {(d == first ? "player 1's controller" : Taken(d) ? "in use" : "free")}, {(Start(d) ? "Start" : "not Start")}, {gm.GameState}");
         if (p1.LastInputType is BindingSourceType.KeyBindingSource or BindingSourceType.MouseBindingSource)
             foreach (var a in p1.Actions) if (a.IsPressed) { keyboardUsed = Time.realtimeSinceStartup; break; }
         if (first != null && !first.IsAttached && Coop.Joined) { idle = new(InOrder().FindAll(d => !Taken(d))); lostAt = Time.realtimeSinceStartup; }
@@ -249,7 +274,11 @@ public static class Controls {
             if (!Free(d) || !Start(d)) continue;
             var lost = Coop.Slots.Find(s => s.Index > 0 && !s.Pad.IsAttached);
             if (lost != null) { lost.Pad = d; lost.PadLost = false; lost.Actions.Device = d; Renew(lost); Plugin.Log.LogInfo($"Player {lost.Id + 1} continues on {d.Name}"); }
-            else if (!Coop.Playing || !Coop.Join(d)) continue;
+            else if (!Coop.Playing || !Coop.Join(d)) {
+                // Not possible just now, as when a menu is up or Hornet is getting up: as soon as it is.
+                if (gm.GameState is GameState.PLAYING or GameState.PAUSED && Coop.Slots.Count < Coop.Max) Wanted = d;
+                continue;
+            }
             if (!not.Contains(d)) not.Add(d); // this press must not pause the game as well
             swallow = Time.frameCount + 1;
             break;

@@ -8,9 +8,9 @@ using UnityEngine;
 namespace SplitScreen;
 
 /// A way out of the room that somebody is waiting at.
-public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public GameObject Arena; public Vector2 Stand; public bool Floats, There;
+public class Exit { public string Key; public Bounds Area; public GatePosition Side; public bool Fight; public GameObject Arena; public Vector2 Stand; public bool Floats, Swims, There;
     /// Set once they have changed their mind: they are on the way back from From to Home.
-    public Vector2? Home; public Vector2 From; public float Way; }
+    public Vector2? Home; public Vector2 From; public float Way; public Vector2? Mark; }
 
 /// What happens when players die, reach exits, or run into something scripted.
 public static class Rules {
@@ -98,8 +98,11 @@ public static class Rules {
             && (leaving || first.isHeroInPosition && gm.GameState is GameState.ENTERING_LEVEL or GameState.PLAYING);
         if (first != null) {
             var to = first.transform.position + (shown ? Vector3.right * ((first.cState.facingRight ? -1.1f : 1.1f) * s.Index) : Vector3.zero);
+            // On the way out nobody steps back: who is already further along goes on.
+            float pace = first.rb2d.linearVelocity.x;
+            if (leaving && shown && Mathf.Abs(pace) > 0.1f && (h.transform.position.x - to.x) * pace > 0f) to = h.transform.position + Vector3.right * (pace * Time.deltaTime);
             // When player 1 turns round they cross to the other side on foot.
-            if (leaving && shown && Vector2.Distance(h.transform.position, to) < 8f) to = Vector3.MoveTowards(h.transform.position, to, (first.rb2d.linearVelocity.magnitude + 4f) * Time.deltaTime);
+            else if (leaving && shown && Vector2.Distance(h.transform.position, to) < 8f) to = Vector3.MoveTowards(h.transform.position, to, (first.rb2d.linearVelocity.magnitude + 4f) * Time.deltaTime);
             else if (shown && h.renderer.enabled) to.x = Mathf.MoveTowards(h.transform.position.x, to.x, (Mathf.Abs(first.rb2d.linearVelocity.x) + 4f) * Time.deltaTime);
             h.transform.position = to;
         }
@@ -232,6 +235,7 @@ public static class Rules {
         && Coop.Slots.Exists(o => o != s && Living(o) && (o.State != Presence.Waiting || o.Exit.Key != key || o.Exit.Home != null));
 
     private static void Park(Slot s, Exit e) {
+        e.Swims = s.Hero.cState.swimming;
         Freeze(s);
         s.State = Presence.Waiting; s.Exit = e; s.Timer = 0f;
         var h = s.Hero; var p = h.transform.position; var b = e.Area;
@@ -256,7 +260,7 @@ public static class Rules {
         float feet = Feet(s);
         int place = Coop.Slots.FindAll(o => o != s && o.State == Presence.Waiting && o.Exit.Key == e.Key).Count;
         bool right = s.Hero.transform.localScale.x < 0f;
-        if (e.Side is GatePosition.top or GatePosition.bottom) { e.Floats = true; e.Stand = p + Vector2.right * ((right ? -1.6f : 1.6f) * place); return; }
+        if (e.Swims || e.Side is GatePosition.top or GatePosition.bottom) { e.Floats = true; e.Stand = p + Vector2.right * ((right ? -1.6f : 1.6f) * place); return; }
         var hit = Physics2D.Raycast(p, Vector2.down, reach, 1 << 8);
         var floor = new Vector2(p.x, hit.point.y + feet);
         if (hit.collider != null && hit.distance > 0.05f && Dry(floor)) e.Stand = floor;
@@ -269,14 +273,20 @@ public static class Rules {
         return (box.size.y / 2f - box.offset.y) * Mathf.Abs(box.transform.lossyScale.y) + 0.02f;
     }
     /// A place that was safe once may have opened since, like a hatch in the floor.
-    private static bool Floored(Slot s, Vector2 at) => Physics2D.Raycast(at, Vector2.down, Feet(s) + 0.3f, 1 << 8).collider != null && Dry(at);
+    private static bool Floored(Slot s, Vector2 at) => Grounded(s, at) && Dry(at);
+    private static bool Grounded(Slot s, Vector2 at) => Physics2D.Raycast(at, Vector2.down, Feet(s) + 0.3f, 1 << 8).collider != null && !Hurts(at);
+    private static bool Hurts(Vector2 p) => System.Array.Exists(Physics2D.OverlapCircleAll(p, 0.6f), c => c.GetComponent<DamageHero>() is { hazardType: not HazardType.ENEMY and not HazardType.NON_HAZARD });
     private static bool Dry(Vector2 p) {
         foreach (var c in Physics2D.OverlapCircleAll(p, 0.6f))
             if (c.GetComponentInParent<SurfaceWaterRegion>() != null || c.GetComponent<DamageHero>() is { hazardType: not HazardType.ENEMY and not HazardType.NON_HAZARD }) return false;
         return true;
     }
 
-    private static void Pose(Slot s, string clip) => Coop.As(s, () => s.Hero.animCtrl.animator.Play(s.Hero.animCtrl.GetClip(clip)));
+    private static void Pose(Slot s, string clip) => Coop.As(s, () => {
+        // Without a cloak there is none to drop with, and the ordinary pictures of that have one.
+        if (clip is "Fall" or "Umbrella Float" && s.Hero.Config is { ForceBareInventory: true } bare && bare.GetAnimationClip("Airborne") != null) clip = "Airborne";
+        s.Hero.animCtrl.animator.Play(s.Hero.animCtrl.GetClip(clip));
+    });
 
     /// They drop to where they wait, and stand or drift there.
     private static void Settle(Slot s) {
@@ -295,14 +305,46 @@ public static class Rules {
         if (e.Home is { } end && e.Way >= 1f) Appear(s, end);
     }
 
+    /// A place to stand closer to the exit than the given one: where the game itself puts Hornet back after spikes there, or a
+    /// ledge in sight, below a way up and above a way down.
+    private static Vector2? Nearer(Slot s, Exit e, Vector2? than) {
+        var b = e.Area; float feet = Feet(s);
+        Vector2? best = null; float near = than is { } old ? Vector2.Distance(old, e.Stand) : float.MaxValue;
+        void Try(float x, float y, float depth, bool seen) {
+            var hit = Physics2D.Raycast(new Vector2(x, y), Vector2.down, depth, 1 << 8);
+            if (hit.collider == null || hit.distance <= 0.05f) return;
+            var at = new Vector2(x, hit.point.y + feet);
+            float far = Vector2.Distance(at, e.Stand);
+            if (far >= near || !Away(at, e) || !Floored(s, at)) return;
+            // Ground under both feet and room to stand, or it is the side of a wall.
+            if (seen && (!Floored(s, new Vector2(x - 0.5f, at.y)) || !Floored(s, new Vector2(x + 0.5f, at.y))
+                || Physics2D.OverlapBox(at + Vector2.up * 0.2f, new Vector2(0.9f, 2f * feet - 0.6f), 0f, 1 << 8) != null
+                || Physics2D.Linecast(e.Stand, at, 1 << 8).collider != null)) return;
+            best = at; near = far;
+        }
+        if (e.Mark is { } mark) Try(mark.x, mark.y + 1f, 6f, false);
+        float low = e.Side == GatePosition.top ? b.min.y - 60f : b.min.y, high = e.Side == GatePosition.top ? b.min.y : b.max.y + 26f;
+        for (float x = b.min.x - 10f; x <= b.max.x + 10f; x += 1f)
+            for (float y = low; y <= high; y += 2f) Try(x, y, 2.5f, true);
+        return best;
+    }
+
     /// Back from where they wait: they stay there if they stand on the ground, and otherwise go to where they stood last.
     private static void GoBack(Slot s) {
         var t = Trail(s); var e = s.Exit; if (e.Home != null) return; var at = s.HasSafe ? s.Safe : (Vector2) s.Hero.transform.position;
         int k = t.FindLastIndex(p => Away(p, e) && Floored(s, p));
         if (k < 0) k = t.FindLastIndex(p => Floored(s, p));
-        if (!e.Fight && !e.Floats && Floored(s, e.Stand)) at = e.Stand;
+        // A swimmer stands nowhere on the way, so what is remembered may be from the other end of the room: they stay at this exit.
+        if (e.Swims) at = e.Stand;
+        else if (!e.Fight && !e.Floats && Floored(s, e.Stand)) at = e.Stand;
+        // After a long climb or drop the last stood spot is far off, and there may be somewhere nearer the exit.
+        else if (!e.Fight && Nearer(s, e, k >= 0 ? t[k] : null) is { } near) at = near;
         else if (k >= 0) at = t[k];
         else if (s.HasSafe && Floored(s, s.Safe)) { } // they have only just come in, or back
+        // Where they waded is no place to be set down from the air, but it is still theirs: never the other end of the room.
+        else if ((k = t.FindLastIndex(p => Away(p, e) && Grounded(s, p))) >= 0) at = t[k];
+        else if (s.HasSafe && Grounded(s, s.Safe)) { }
+        else if (!e.Fight && !e.Floats && Grounded(s, e.Stand)) at = e.Stand;
         else if (Coop.Slots.Find(o => o != s && o.HasSafe && Floored(o, o.Safe)) is { } mate) at = mate.Safe;
         else Coop.As(s, () => at = PlayerData.instance.hazardRespawnLocation);
         if (e.Side == GatePosition.top) {
@@ -336,7 +378,8 @@ public static class Rules {
             if (c.recoiling || c.isInCutsceneMovement || c.isBinding && Loadout.CrestOf(s) != "Spell" || s.Hero.BlockSceneTransition || side == GatePosition.right && !right || side == GatePosition.left && right) return true; // only bumped into it
             string key = __instance.targetScene + "/" + __instance.entryPoint;
             if (!Apart(s, key)) return true;
-            Park(s, new Exit { Key = key, Area = __instance.collider.bounds, Side = side });
+            Park(s, new Exit { Key = key, Area = __instance.collider.bounds, Side = side,
+                Mark = __instance.respawnMarker != null ? (Vector2) __instance.respawnMarker.transform.position : null });
             return false;
         }
     }
@@ -390,7 +433,10 @@ public static class Rules {
                 else {
                     var right = by.Hero.cState.facingRight;
                     Dry(lead);
-                    Appear(lead, by.Hero.transform.position);
+                    // Waiting right there, they walk out from where they stand: no jump to where the other one is.
+                    bool beside = lead.State == Presence.Waiting && lead.Exit.There && !lead.Exit.Floats && lead.Hero.renderer.enabled
+                        && Mathf.Abs(lead.Hero.transform.position.y - by.Hero.transform.position.y) < 0.5f && Mathf.Abs(lead.Hero.transform.position.x - by.Hero.transform.position.x) < 4f;
+                    Appear(lead, beside ? lead.Hero.transform.position : by.Hero.transform.position);
                     lead.Hero.renderer.forceRenderingOff = lead.Fallen; // the game needs them to walk in, but nobody has to see that
                     if (by.Hero.enterWithoutInput) { lead.Hero.enterWithoutInput = true; by.Hero.enterWithoutInput = false; }
                     Coop.As(lead, () => { if (right) lead.Hero.FaceRight(); else lead.Hero.FaceLeft(); });
@@ -493,7 +539,7 @@ public static class Rules {
         s.Help = 0f; s.Helper = null;
         s.Back = Plugin.Death.Value == DeathRule.Revive ? 0f : 0.5f;
         h.renderer.enabled = Helpable; h.renderer.forceRenderingOff = false;
-        if (Helpable) Coop.As(s, () => { PlayerData.instance.health = 0; h.animCtrl.StopControl(); h.animCtrl.animator.Play("Prostrate"); });
+        if (Helpable) Coop.As(s, () => { PlayerData.instance.health = 0; h.animCtrl.StopControl(); h.animCtrl.animator.Play(h.animCtrl.GetClip("Prostrate")); });
     }
 
     /// A boat or a raft goes up and down, and whoever lies on it goes along.
@@ -1026,13 +1072,28 @@ public static class Rules {
         }
     }
 
+    /// A down attack notes whose it is when it is made, and takes player 1 for that even when it is not theirs. Their
+    /// bouncing off something would then hold player 1 up in the air.
+    [HarmonyPatch(typeof(HeroDownAttack), "Awake")]
+    private static class DownPatch {
+        private static void Postfix(HeroDownAttack __instance, ref HeroController ___hc) {
+            if (__instance.GetComponentInParent<HeroController>(true) is { } own) ___hc = own;
+        }
+    }
+
+    private static bool mapOut;
+    [HarmonyPatch(typeof(GameMap), nameof(GameMap.TryOpenQuickMap))]
+    private static class MapOutPatch { private static void Postfix(bool __result) { if (__result) mapOut = true; } }
+    [HarmonyPatch(typeof(GameMap), nameof(GameMap.CloseQuickMap))]
+    private static class MapAwayPatch { private static void Postfix() => mapOut = false; }
+
     [HarmonyPatch(typeof(InputHandler), "Update")]
     private static class PausePatch {
         // Start on a free controller means joining, so this comes before the game sees the button.
         private static bool Prefix(out (bool Playing, bool Held) __state) {
             Controls.Tick();
-            // Nobody pauses over an open inventory. What says so is with whoever has opened it, and the game asks player 1.
-            bool held = Coop.Joined && PlayerData.instance is { isInventoryOpen: true, disablePause: false } && Coop.Slots.Exists(s => s.Index != Coop.Cur && s.Vitals.DisablePause);
+            // Nobody pauses over an open inventory or map. What says so is with whoever has opened it, and the game asks player 1.
+            bool held = Coop.Joined && PlayerData.instance is { disablePause: false } pd && (pd.isInventoryOpen || mapOut) && Coop.Slots.Exists(s => s.Index != Coop.Cur && s.Vitals.DisablePause);
             if (held) PlayerData.instance.disablePause = true;
             __state = (GameManager.UnsafeInstance is { GameState: GlobalEnums.GameState.PLAYING }, held);
             return !Controls.Swallow;
