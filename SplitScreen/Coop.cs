@@ -193,7 +193,18 @@ public static class Coop {
 
     // ---- joining and leaving ---------------------------------------------------------------
 
-    public static bool Playing => gm != null && gm.GameState == GameState.PLAYING && !gm.IsInSceneTransition && HeroController.UnsafeInstance != null && gm.IsGameplayScene();
+    public static bool Playing => gm != null && gm.GameState == GameState.PLAYING && !gm.IsInSceneTransition && HeroController.UnsafeInstance != null && Gameplay;
+
+    /// The game reads the scene's name several times over to answer this, and makes a new string each time.
+    private static bool Gameplay {
+        get {
+            var now = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if (now != asked) { asked = now; gameplay = gm.IsGameplayScene(); }
+            return gameplay;
+        }
+    }
+    private static UnityEngine.SceneManagement.Scene asked;
+    private static bool gameplay;
 
     public static bool Join(InputDevice pad) {
         var hero = HeroController.UnsafeInstance;
@@ -338,22 +349,24 @@ public static class Look {
     private static readonly int hue = Shader.PropertyToID("_HueShift"), grey = Shader.PropertyToID("_Desaturation"), thread = Shader.PropertyToID("_BlackThreadAmount");
 
     public static float Hue(Cloak c) => hues[(int) c];
+    public static readonly int[] Saturations = { 25, 50, 75, 100, 125, 150 }; // in percent of the game's own
 
     /// For their texts and their display.
     public static Color Of(int id) => bright[(int) Plugin.Cloaks[id].Value];
 
-    private class Dress { public Cloak Cloak; public Material From, To; public readonly Dictionary<Material, Material> Made = new(); }
+    private class Dress { public Cloak Cloak; public int Saturation; public Material From, To; public readonly Dictionary<Material, Material> Made = new(); }
     private static readonly Dictionary<Renderer, Dress> all = new();
+    private static readonly List<Renderer> leaving = new(); // kept, not to make a new one every frame
 
     /// Right before drawing.
     public static void Tint() {
-        foreach (var s in Coop.Slots) if (s.Hero != null && s.Hero.TryGetComponent<MeshRenderer>(out var r)) Paint(r, Plugin.Cloaks[s.Id].Value);
+        foreach (var s in Coop.Slots) if (s.Hero != null && s.Hero.TryGetComponent<MeshRenderer>(out var r)) Paint(r, Plugin.Cloaks[s.Id].Value, Plugin.CloakSaturation.Value);
         for (int i = doubles.Count - 1; i >= 0; i--) {
             var d = doubles[i];
             if (d.Renderer == null) { doubles.RemoveAt(i); seen.RemoveWhere(x => x == null); continue; }
             if (!d.Renderer.enabled || !d.Renderer.gameObject.activeInHierarchy) { d.Slot = null; continue; }
             var marks = d.Shared == null ? null : Marks(d.Shared.Collection);
-            if (d.Shared != null && (marks == null || !Shows(d.Shared.CurrentSprite?.name, marks))) { Paint(d.Renderer, Cloak.Red); d.Slot = null; continue; }
+            if (d.Shared != null && (marks == null || !Shows(d.Shared.CurrentSprite?.name, marks))) { Paint(d.Renderer, Cloak.Red, 100); d.Slot = null; continue; }
             if (d.Slot == null || !Coop.Slots.Contains(d.Slot)) {
                 var t = d.Renderer.transform;
                 var own = Coop.Of(t);
@@ -361,7 +374,7 @@ public static class Look {
                 // What a trap or a beast draws with Hornet in it has caught somebody, whom the game has taken out of sight.
                 d.Slot = own ?? (d.Shared != null ? Unseen(t.position) : null) ?? Routing.OwnerOf(t) ?? Routing.Talking ?? Coop.Nearest(t.position);
             }
-            Paint(d.Renderer, Plugin.Cloaks[d.Slot.Id].Value);
+            Paint(d.Renderer, Plugin.Cloaks[d.Slot.Id].Value, Plugin.CloakSaturation.Value);
         }
     }
 
@@ -444,19 +457,23 @@ public static class Look {
     }
 
     /// The animation puts another of the game's materials there now and then.
-    private static void Paint(Renderer r, Cloak cloak) {
+    private static void Paint(Renderer r, Cloak cloak, int saturation) {
         all.TryGetValue(r, out var d);
-        if (d != null && d.Cloak != cloak) { Undress(r, d); all.Remove(r); d = null; }
-        if (cloak == Cloak.Red) return;
+        if (d != null && (d.Cloak != cloak || d.Saturation != saturation)) { Undress(r, d); all.Remove(r); d = null; }
+        if (cloak == Cloak.Red && saturation == 100) return; // the game's own
         var now = r.sharedMaterial;
         if (now == null || d != null && now == d.To ) return;
         if (!now.HasProperty(hue) && Dye == null) return;
-        if (d == null) all[r] = d = new Dress { Cloak = cloak };
+        if (d == null) all[r] = d = new Dress { Cloak = cloak, Saturation = saturation };
         if (!d.Made.TryGetValue(now, out var own) || own == null) d.Made[now] = own = new Material(now);
         else { own.shader = now.shader; own.CopyPropertiesFromMaterial(now); }
         if (!own.HasProperty(hue)) own.shader = Dye;
         if (cloak == Cloak.Grey) { own.EnableKeyword("CAN_DESATURATE"); own.SetFloat(grey, 1f); }
-        else { own.EnableKeyword("CAN_HUESHIFT"); own.SetFloat(hue, hues[(int) cloak]); }
+        else {
+            own.EnableKeyword("CAN_HUESHIFT"); own.SetFloat(hue, hues[(int) cloak]);
+            // Taking colour away, or less than none of it: the cloak is the only thing that has any.
+            if (saturation != 100) { own.EnableKeyword("CAN_DESATURATE"); own.SetFloat(grey, 1f - saturation / 100f); }
+        }
         // With silk burning off them after a void attack, the game turns the cloak black, and its shader turns no hues
         // meanwhile. Until the cloak is nearly black their colour stays, or it would show red on the way there and back.
         if (own.IsKeywordEnabled("BLACKTHREAD") && own.HasProperty(thread) && own.GetFloat(thread) < 0.8f) own.DisableKeyword("BLACKTHREAD");
@@ -476,7 +493,8 @@ public static class Look {
     /// Nobody plays together any more, or some have left.
     public static void Restore(bool everybody) {
         if (all.Count == 0) return;
-        foreach (var r in new List<Renderer>(all.Keys))
-            if (everybody || r == null) { Undress(r, all[r]); all.Remove(r); }
+        leaving.Clear();
+        foreach (var r in all.Keys) if (everybody || r == null) leaving.Add(r);
+        foreach (var r in leaving) { Undress(r, all[r]); all.Remove(r); }
     }
 }

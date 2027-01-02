@@ -83,9 +83,21 @@ public static class Routing {
     }
 
     private static bool Vital(Transform t) {
-        for (; t != null; t = t.parent) if (t.name is "Hud Canvas") return true; // everybody has one
+        for (; t != null; t = t.parent) if (IsHud(t)) return true; // everybody has one
         return false;
     }
+
+    /// Asking for a name makes a new string every time, and this is asked many times a frame.
+    private static readonly ConditionalWeakTable<Transform, object> named = new();
+    private static readonly object yes = new(), no = new();
+    private static bool IsHud(Transform t) {
+        if (named.TryGetValue(t, out var known)) return known == yes;
+        bool hud = t.name == "Hud Canvas";
+        named.Add(t, hud ? yes : no);
+        return hud;
+    }
+    /// A copy is given its own name only after it has been made.
+    public static void Renamed(Transform t) => named.Remove(t);
 
     public static Slot Talking => Scripts.Engaged is { } e && Coop.Slots.Contains(e) && Scripts.Blocking != null ? Scripts.AtBench(e) && Opener is { } o ? o : e : Coop.Slots.Find(s => s.Talker != null);
 

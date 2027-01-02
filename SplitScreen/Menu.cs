@@ -15,7 +15,7 @@ public static class Menu {
     private static readonly List<Item> items = new();
     private static List<MenuSelectable> own = new(); // the game's entries
     private static MenuScreen screen;
-    private static int page; // 0 the pause menu, 1 the options, 2 the colours, 3 cheats and fixes
+    private static int page; // 0 the pause menu, 1 the options, 2 the colours, 3 cheats and fixes, 4 outlines
     private static Slot Mover => Coop.Pauser != null && Coop.Slots.Contains(Coop.Pauser) ? Coop.Pauser : Coop.Slots[0];
     private static readonly List<RectTransform> places = new();
     private static float step = 110f;
@@ -60,12 +60,21 @@ public static class Menu {
         Toggle("Zoom out automatically", Plugin.DynamicZoom);
         Add(buttons[0], () => Lang.T("Player colours"), () => page == 1, _ => { page = 2; Refresh(0); });
         colours = items.Count - 1;
+        Add(buttons[0], () => Lang.T("Player outlines"), () => page == 1, _ => { page = 4; Refresh(0); });
+        outlines = items.Count - 1;
         Toggle("Own crests and tools", Plugin.OwnTools);
         for (int i = 1; i < Coop.Max; i++) { int id = i; Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T("Buttons of {0}", Launch.Name(id)), Lang.T(Buttons.Own(Coop.ById(id)) ? "Their own" : "Like player 1")), () => page == 1 && Coop.ById(id) != null, _ => { Buttons.Switch(Coop.ById(id)); Refresh(-1); }, true); }
         Toggle("Player 1 uses keyboard only", Plugin.KeyboardOnly, () => Controls.Waiting ? Lang.T(" (no free controller)") : "");
         for (int i = 0; i < Coop.Max; i++) { int id = i; Cycle(() => Launch.Name(id), Plugin.Cloaks[id], Enum.GetNames(typeof(Cloak)), () => page == 2 && Coop.ById(id) != null); }
+        Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T("Outlines"), Lang.T(Plugin.Outlines.Value ? "On" : "Off")), () => page == 4, _ => { Plugin.Outlines.Value = !Plugin.Outlines.Value; Refresh(-1); }, true);
+        Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T("Thickness"), Plugin.OutlineWidth.Value), () => page == 4, d => { int n = Outline.Widths.Length; Plugin.OutlineWidth.Value = (Plugin.OutlineWidth.Value - 1 + d + n) % n + 1; Refresh(-1); }, true);
+        var shades = Enum.GetNames(typeof(OutlineColour)); shades[0] = "Like their cloak";
+        for (int i = 0; i < Coop.Max; i++) { int id = i; Cycle(() => Launch.Name(id), Plugin.OutlineColours[id], shades, () => page == 4 && Coop.ById(id) != null); }
+        Percent(Plugin.CloakSaturation, Look.Saturations, 2);
+        Percent(Plugin.OutlineSaturation, Outline.Saturations, 4);
         Add(buttons[0], () => Lang.T("Back"), () => page > 0, _ => Back());
 
+        void Percent(BepInEx.Configuration.ConfigEntry<int> e, int[] steps, int on) => Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T("Saturation"), e.Value + "%"), () => page == on, d => { e.Value = steps[(Array.IndexOf(steps, e.Value) + d + steps.Length) % steps.Length]; Refresh(-1); }, true);
         void Toggle(string name, BepInEx.Configuration.ConfigEntry<bool> e, Func<string> more = null) => Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T(name), Lang.T(e.Value ? "On" : "Off")) + more?.Invoke(), () => page == 1, _ => { e.Value = !e.Value; Refresh(-1); }, true);
         void Cycle<T>(Func<string> name, BepInEx.Configuration.ConfigEntry<T> e, string[] words, Func<bool> show) where T : struct, Enum {
             Add(buttons[0], () => Lang.T("{0}: {1}", Lang.T(name()), Lang.T(words[(int) (object) e.Value])), show, d => { e.Value = (T) Enum.ToObject(typeof(T), ((int) (object) e.Value + d + words.Length) % words.Length); Refresh(-1); }, true);
@@ -84,10 +93,10 @@ public static class Menu {
         items.Add(item);
     }
 
-    private static int colours, fixes; // the entries that open their pages
+    private static int colours, fixes, outlines; // the entries that open their pages
     private static void Back() {
-        int from = page == 3 ? fixes : colours;
-        page = page == 2 ? 1 : 0;
+        int from = page == 3 ? fixes : page == 4 ? outlines : colours;
+        page = page is 2 or 4 ? 1 : 0;
         // Back on the entry that led there. On the pause menu the game's "Continue" comes first.
         Refresh(page == 1 ? items.Take(from).Count(i => i.Show()) : from == fixes ? 1 + items.Take(from).Count(i => i.Show()) : 0);
     }

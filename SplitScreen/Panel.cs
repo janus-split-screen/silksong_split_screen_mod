@@ -62,6 +62,7 @@ public class Panel {
         holder.transform.position = new Vector3(outer.position.x - (right ? 2f * x : 0f), outer.position.y - (bottom ? 2f * middle - 0.9f : 0f), outer.position.z);
         var copy = Object.Instantiate(hud, holder.transform, false);
         copy.name = "Hud Canvas";
+        Routing.Renamed(copy.transform);
         // Rosaries and the rest are shared, and only one may call itself the HUD.
         foreach (var n in new[] { "Counters", "Delivery Icon" }) if (copy.transform.Find(n) is { } shared) Object.DestroyImmediate(shared.gameObject);
         foreach (var c in copy.GetComponentsInChildren<HudCanvas>(true)) Object.DestroyImmediate(c);

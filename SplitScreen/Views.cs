@@ -538,10 +538,10 @@ public static class Views {
 
     public static void Frame() {
         Look.Restore(!Coop.Joined);
-        if (!Coop.Joined || gm == null || GameCameras.instance == null) { Release(); return; }
+        if (!Coop.Joined || gm == null || GameCameras.instance == null) { Outline.Release(); Release(); return; }
         Find();
         Ride.Frame();
-        if (main == null || Coop.Slots[0].Hero == null) return;
+        if (main == null || Coop.Slots[0].Hero == null) { Outline.Hide(); return; }
         HX = HY * main.aspect;
         if (!moved) game = main.transform.position;
         LookForFollowers();
@@ -549,6 +549,7 @@ public static class Views {
         Panel.Name(hud);
         Widen(Zoom.Now);
         Look.Tint();
+        Outline.Frame();
         Lights(); Secrets();
         Ours = true;
         var gc = GameCameras.instance;

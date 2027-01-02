@@ -33,19 +33,19 @@ public static class Ears {
         astray = Mathf.MoveTowards(astray, nobody ? 0f : Out, step);
     }
 
-    private static float From(Vector3 ear, Vector3 at, float farther) {
-        float flat = Vector2.Distance(ear, at) + farther, deep = Ear().position.z - at.z;
+    private static float From(Vector3 from, Vector3 at, float farther, float height) {
+        float flat = Vector2.Distance(from, at) + farther, deep = height - at.z;
         return Mathf.Sqrt(flat * flat + deep * deep);
     }
 
     /// How far it is from the nearest player or the middle of their view, whichever is nearer, for an ear as high as the real one.
-    private static float Nearest(Vector3 at) {
+    private static float Nearest(Vector3 at, Vector3 real) {
         float d = float.MaxValue;
         foreach (var s in Coop.Slots) {
             if (s.Hero == null || s.Deaf >= Out) continue;
-            d = Mathf.Min(d, Mathf.Min(From(s.Hero.transform.position, at, s.Deaf), From(s.Heard, at, s.Deaf)));
+            d = Mathf.Min(d, Mathf.Min(From(s.Hero.transform.position, at, s.Deaf, real.z), From(s.Heard, at, s.Deaf, real.z)));
         }
-        if (astray < Out) d = Mathf.Min(d, From(Ear().position, at, astray));
+        if (astray < Out) d = Mathf.Min(d, From(real, at, astray, real.z));
         return d;
     }
 
@@ -56,18 +56,22 @@ public static class Ears {
         gone.Clear();
         foreach (var p in stretched) if (p.Key == null || !p.Key.isActiveAndEnabled) gone.Add(p.Key);
         foreach (var a in gone) { Restore(a, stretched[a]); stretched.Remove(a); }
-        foreach (var a in Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None)) Fit(a);
+        Vector3 real = Ear().position;
+        foreach (var a in Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None)) Fit(a, real);
     }
 
-    private static void Fit(AudioSource a) {
+    private static void Fit(AudioSource a, Vector3 real) {
         if (a.spatialBlend <= 0f) return;
-        if (!stretched.TryGetValue(a, out var r)) stretched[a] = r = new Range { Min = a.minDistance, Max = a.maxDistance };
+        float min = a.minDistance, max = a.maxDistance;
+        if (!stretched.TryGetValue(a, out var r)) stretched[a] = r = new Range { Min = min, Max = max };
         // The game has given it another range in the meantime.
-        else if (a.minDistance != r.SetMin || a.maxDistance != r.SetMax) { r.Min = a.minDistance; r.Max = a.maxDistance; }
+        else if (min != r.SetMin || max != r.SetMax) { r.Min = min; r.Max = max; }
         Vector3 at = a.transform.position;
-        float near = Nearest(at), k = near > 0.01f && near < float.MaxValue ? Mathf.Max(0.01f, Vector3.Distance(Ear().position, at) / near) : 1f;
+        float near = Nearest(at, real), k = near > 0.01f && near < float.MaxValue ? Mathf.Max(0.01f, Vector3.Distance(real, at) / near) : 1f;
         // The near one can't pass the far one.
-        if (r.Max * k >= a.maxDistance) { a.maxDistance = r.Max * k; a.minDistance = r.Min * k; } else { a.minDistance = r.Min * k; a.maxDistance = r.Max * k; }
+        float wantMin = r.Min * k, wantMax = r.Max * k;
+        if (wantMin == min && wantMax == max) { r.SetMin = min; r.SetMax = max; return; } // nothing has moved
+        if (wantMax >= max) { a.maxDistance = wantMax; a.minDistance = wantMin; } else { a.minDistance = wantMin; a.maxDistance = wantMax; }
         r.SetMin = a.minDistance; r.SetMax = a.maxDistance;
     }
 
@@ -89,7 +93,7 @@ public static class Ears {
             if (!Coop.Joined || prefab == null || gc == null || Ear() == null) return;
             Vector3 camera = gc.mainCamera.transform.position;
             // The position is only used to measure this distance.
-            if (Nearest(position) <= prefab.maxDistance && Vector3.Distance(camera, position) > prefab.maxDistance) position = camera;
+            if (Nearest(position, Ear().position) <= prefab.maxDistance && Vector3.Distance(camera, position) > prefab.maxDistance) position = camera;
         }
     }
 }

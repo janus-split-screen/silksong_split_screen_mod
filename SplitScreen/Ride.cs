@@ -32,7 +32,7 @@ public static class Ride {
         if (target == null) return;
         var cloak = Plugin.Cloaks[(Coop.Slots.Contains(rider) ? rider : Coop.Slots[0]).Id].Value;
         if (player == null) player = target.GetComponent<VideoPlayer>();
-        bool on = cloak != Cloak.Red && target.enabled && player != null && player.texture != null && player.frame >= 0;
+        bool on = (cloak != Cloak.Red || Plugin.CloakSaturation.Value != 100) && target.enabled && player != null && player.texture != null && player.frame >= 0;
         if (cloth != null && cloth.activeSelf != on) cloth.SetActive(on);
         if (!on) return;
         if (cloth == null) { Make(target, player.texture); frame = -1; }
@@ -87,7 +87,7 @@ public static class Ride {
             if (much <= 0f) { pixels[i] = default; continue; }
             Color32 c;
             if (cloak == Cloak.Grey) { var g = (byte) (p.r * 0.3f + p.g * 0.59f + p.b * 0.11f); c = new Color32(g, g, g, 255); }
-            else c = Color.HSVToRGB(Mathf.Repeat(1f - pink / 6f + turn, 1f), full, p.r / 255f);
+            else c = Color.HSVToRGB(Mathf.Repeat(1f - pink / 6f + turn, 1f), Mathf.Clamp01(full * Plugin.CloakSaturation.Value / 100f), p.r / 255f);
             c.a = (byte) (much * 255f);
             pixels[i] = c;
         }

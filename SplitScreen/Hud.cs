@@ -46,6 +46,8 @@ public class Hud : MonoBehaviour {
         GUI.Label(r, s, text);
     }
 
+    private void Awake() => useGUILayout = false; // without it Unity goes through everything once more, to lay it out
+
     private void OnGUI() {
         if (Event.current.type != EventType.Repaint) return;
         News();
